@@ -1,3 +1,3 @@
 <!-- Two plain sentences saying what THIS update is. The update screen shows them; update.sh prints them.
      Rewrite them on every push. Say what changed for the person using the app, not how it was done. -->
-This update adds Clipboard History to Beta Features and changes how Memory Watch, Ultra Low Power Mode and Ready By behave, with fixes to the Sound and Battery menus. Settings you already have stay as they were.
+Hiding Anode with ⌘H now keeps its main window hidden when you open one of its pop-ups or when an app goes in or out of full screen. Menu Bar Backdrop now stays in place when Anode is hidden.

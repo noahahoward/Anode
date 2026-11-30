@@ -7,6 +7,10 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.30.0 — 2026-11-30
+- When you hide Anode with ⌘H, its main window stays hidden. Opening Clipboard History, the Sound or Battery menu or the window switcher used to bring it back, and so did an app entering or leaving full screen with Menu Bar Backdrop on. The same change covers the desktop switcher, Dock previews, the Ultra Low Power confirmation, the Game Mode strip, the window snapping preview and Menu Bar Hider.
+- Menu Bar Backdrop and Menu Bar Hider's covers now stay in place when you press ⌘H. They used to disappear with Anode.
+
 ## 1.29.0 — 2026-11-26
 - New in Beta Features: Clipboard History, off until you turn it on. Press Globe + Space for a panel like Spotlight's listing what you have copied, search it, and press Return to paste. The history stays on this Mac. Copies that apps mark as private, such as those from password managers, are not recorded. Globe can now be part of your own shortcuts too.
 - Memory Watch: the low-memory warning now follows how much memory is left, not the colour of macOS's memory pressure graph. It warns at 2.5 GB or less and sends a critical alert at 0.5 GB or less, repeating every two minutes until memory is freed. Smaller Macs use lower limits. To keep the critical alert on screen, set Anode's notification style to Alerts in System Settings.
