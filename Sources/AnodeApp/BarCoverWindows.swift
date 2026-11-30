@@ -46,6 +46,7 @@ final class BarCoverWindows: CoverPresenting {
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.hidesOnDeactivate = false
+        p.canHide = false   // going back up after a full-screen app must not un-hide Anode (see `ClipboardPanel`)
         p.level = .screenSaver
         p.identifier = NSUserInterfaceItemIdentifier(BarPictures.hiderWindowIdentifier)
         p.collectionBehavior = Self.collectionBehavior

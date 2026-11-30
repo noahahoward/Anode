@@ -865,6 +865,10 @@ final class MenuBarBackdrop {
         w.isExcludedFromWindowsMenu = true
         w.isReleasedWhenClosed = false
         w.hidesOnDeactivate = false
+        // The strip is made again when a full-screen window comes or goes, and ordering it front would un-hide Anode (and bring
+        // its main window back) after ⌘H: measured 2026-11-30, AppKit's `unhideWithoutActivation` called from `refresh`'s
+        // `orderFrontRegardless`. So ⌘H leaves the strip up. See `ClipboardPanel`.
+        w.canHide = false
         // Just above ordinary windows (level 0) and well UNDER everything the system
         // draws on top of the screen. It was one under the menu bar (23), which put
         // it above Mission Control, App Exposé and the Apps overlay — they sit at 14
