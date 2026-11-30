@@ -558,6 +558,7 @@ final class DesktopPanel {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
+        panel.canHide = false   // opening it must not un-hide Anode (see `ClipboardPanel`)
         let background = NSVisualEffectView()
         background.material = .hudWindow
         background.blendingMode = .behindWindow

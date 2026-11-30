@@ -494,6 +494,7 @@ final class ClipboardPanelTests: XCTestCase {
         XCTAssertTrue(panel.canBecomeKey)
         XCTAssertFalse(panel.canBecomeMain)
         XCTAssertFalse(panel.isOpen)
+        XCTAssertFalse(panel.canHide, "opening a panel that can be hidden un-hides Anode, and its main window comes back with it")
     }
 
     /// Nothing of the window is made until the panel is first opened: with the feature off, launching makes none of it.

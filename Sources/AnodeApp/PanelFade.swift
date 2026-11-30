@@ -43,6 +43,7 @@ final class PanelFade {
         w.backgroundColor = .clear
         w.hasShadow = false
         w.ignoresMouseEvents = true
+        w.canHide = false   // opening it must not un-hide Anode (see `ClipboardPanel`)
         w.isReleasedWhenClosed = false
         w.animationBehavior = .none
         w.level = panel.level

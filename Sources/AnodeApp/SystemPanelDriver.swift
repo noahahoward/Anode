@@ -131,6 +131,7 @@ final class IconCover {
         w.backgroundColor = .clear
         w.hasShadow = false
         w.ignoresMouseEvents = true
+        w.canHide = false   // opening it must not un-hide Anode (see `ClipboardPanel`)
         w.isReleasedWhenClosed = false
         w.animationBehavior = .none   // a window that zooms in is a visible change in itself
         // Over macOS's own menu bar items (measured): one level under the shielding level.

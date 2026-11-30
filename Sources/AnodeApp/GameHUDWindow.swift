@@ -32,6 +32,7 @@ final class GameHUDWindow: GameHUDPresenting {
         let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 120, height: GameHUDPlacement.height),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.hidesOnDeactivate = false
+        w.canHide = false   // opening it must not un-hide Anode (see `ClipboardPanel`)
         w.level = .screenSaver
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         w.isOpaque = false

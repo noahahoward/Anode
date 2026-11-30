@@ -281,6 +281,9 @@ final class ClipboardPanel: NSPanel, ClipboardPresenting, NSWindowDelegate {
         isReleasedWhenClosed = false
         animationBehavior = .none
         hidesOnDeactivate = false
+        // Ordering front a window that can be hidden un-hides its app a moment later, and every other window of the app with it: after ⌘H
+        // the main window came back with the panel (measured 2026-11-30, macOS 27.3). One that cannot be hidden leaves the app hidden.
+        canHide = false
         collectionBehavior = [.canJoinAllSpaces, .transient, .fullScreenAuxiliary, .ignoresCycle]
         // Always the dark glass, as the system's own panel is: the black tint is part of how it looks.
         appearance = NSAppearance(named: .darkAqua)

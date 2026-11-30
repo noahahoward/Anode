@@ -154,6 +154,7 @@ final class UltraConfirmPanel: NSObject, UltraConfirming, NSWindowDelegate {
         p.title = Self.title
         // A panel hides when its app is not the active one, and this app never is while the box is up.
         p.hidesOnDeactivate = false
+        p.canHide = false   // opening it must not un-hide Anode (see `ClipboardPanel`)
         p.isFloatingPanel = true
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]

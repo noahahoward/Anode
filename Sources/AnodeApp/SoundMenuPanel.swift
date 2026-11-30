@@ -125,6 +125,7 @@ final class SoundMenuPanel: NSPanel, SoundMenuPresenting {
         isReleasedWhenClosed = false
         animationBehavior = .none   // macOS's own menu appears at once, without the window zoom
         hidesOnDeactivate = false
+        canHide = false   // opening it must not un-hide Anode (see `ClipboardPanel`)
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         contentView = content
         setAccessibilityIdentifier("dev.anode.soundMenu")

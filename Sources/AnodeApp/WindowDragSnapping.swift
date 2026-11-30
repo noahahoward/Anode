@@ -166,6 +166,7 @@ final class SnapFootprint {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
+        panel.canHide = false   // opening it must not un-hide Anode (see `ClipboardPanel`)
         let view = NSView()
         view.wantsLayer = true
         view.layer?.cornerRadius = 12

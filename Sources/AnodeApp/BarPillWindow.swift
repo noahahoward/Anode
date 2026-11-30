@@ -210,6 +210,7 @@ final class BarPillWindow: PillPresenting {
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 50),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.hidesOnDeactivate = false
+        p.canHide = false   // opening it must not un-hide Anode (see `ClipboardPanel`)
         p.level = .popUpMenu
         p.identifier = NSUserInterfaceItemIdentifier(BarPictures.hiderWindowIdentifier)
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
