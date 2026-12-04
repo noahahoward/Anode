@@ -18,6 +18,9 @@ public struct BuildInfo: Equatable {
     /// alone does not identify the build.
     public let isModified: Bool
     public let sourcePath: String?
+    /// How many clones of the repository GitHub had counted when this build was made: `build-app.sh` adds up the clones
+    /// column of `docs/clone-counts.csv` and writes it as `BSDownloadCount`. nil when the key is absent or not above zero.
+    public let downloads: Int?
 
     public init(info: [String: Any]?) {
         version = info?["CFBundleShortVersionString"] as? String ?? "?"
@@ -28,6 +31,18 @@ public struct BuildInfo: Equatable {
         commit = hash.isEmpty || hash == "unknown" ? nil : hash
         let path = info?["BSSourcePath"] as? String
         sourcePath = (path?.isEmpty ?? true) ? nil : path
+        let count = info?["BSDownloadCount"] as? Int
+        downloads = (count ?? 0) > 0 ? count : nil
+    }
+
+    /// "Cloned from GitHub 1,270 times" — the line under the version in Settings. Clones, not people, so it says "times"; nil
+    /// when there is nothing to say.
+    public var downloadsLine: String? {
+        guard let n = downloads else { return nil }
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.locale = Locale(identifier: "en_US")
+        return "Cloned from GitHub \(f.string(from: NSNumber(value: n)) ?? String(n)) \(n == 1 ? "time" : "times")"
     }
 
     /// "1.0 (build 12) · abc1234+" — the line Settings has always shown.

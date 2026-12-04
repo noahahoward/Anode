@@ -283,6 +283,9 @@ private final class GeneralPane: Pane {
     private var menuBarOnlyCheckbox: NSButton!
     private var menuBarOnlyNote: NSTextField!
     private var updateStatus: NSTextField!
+    /// "Cloned from GitHub 270 times", under the version. Read from the bundle's own plist (see `BuildInfo.downloads`), never from
+    /// the source folder: opening this window must not touch it (see `refresh`).
+    private var downloadsNote: NSTextField!
     private var updateNote: NSTextField!
     private var updateButton: NSButton!
     private var checkButton: NSButton!
@@ -329,6 +332,7 @@ private final class GeneralPane: Pane {
         menuBarOnlyNote = caption("")
 
         updateStatus = NSTextField(labelWithString: "")
+        downloadsNote = caption("")
         updateNote = caption("")
         checkButton = NSButton(title: "Check for Updates",
                                target: self, action: #selector(checkForUpdates))
@@ -362,6 +366,7 @@ private final class GeneralPane: Pane {
             [spacer, menuBarOnlyCheckbox],
             [spacer, menuBarOnlyNote],
             [rowLabel("Version:"), updateStatus],
+            [spacer, downloadsNote],
             [spacer, updateNote],
             [spacer, autoUpdateCheckbox],
             [spacer, updateButtons],
@@ -581,6 +586,9 @@ private final class GeneralPane: Pane {
         // The version is always true; the checkout's state may not have been
         // looked at yet, and "unknown" is said rather than implied.
         updateStatus.stringValue = buildDescription
+        let downloads = BuildInfo(info: Bundle.main.infoDictionary).downloadsLine
+        downloadsNote.stringValue = downloads ?? ""
+        downloadsNote.isHidden = downloads == nil   // its row collapses with it (syncGridRows)
         // The checkout is NOT read when this window opens.
         //
         // Reading it runs git in the source folder, and a checkout under

@@ -224,4 +224,23 @@ final class BuildInfoTests: XCTestCase {
         XCTAssertNil(BuildInfo(info: ["BSSourcePath": ""]).sourcePath)
         XCTAssertEqual(BuildInfo(info: nil).summary, "? (build ?) · unknown")
     }
+
+    /// `build-app.sh` writes the clones it added up from docs/clone-counts.csv as `BSDownloadCount`. Settings says
+    /// "times", not people: a clone is not a person.
+    func testDownloadsLineSaysTimesWithSeparators() {
+        let b = BuildInfo(info: ["BSDownloadCount": 270])
+        XCTAssertEqual(b.downloads, 270)
+        XCTAssertEqual(b.downloadsLine, "Cloned from GitHub 270 times")
+        XCTAssertEqual(BuildInfo(info: ["BSDownloadCount": 1234567]).downloadsLine, "Cloned from GitHub 1,234,567 times")
+        XCTAssertEqual(BuildInfo(info: ["BSDownloadCount": 1]).downloadsLine, "Cloned from GitHub 1 time")
+    }
+
+    /// No key (a `swift run` binary, a build from before the key), zero, a negative, or a string is no line at all.
+    func testNoDownloadsLineWithoutAPositiveCount() {
+        XCTAssertNil(BuildInfo(info: nil).downloadsLine)
+        XCTAssertNil(BuildInfo(info: ["BSSourceCommit": "abc1234"]).downloads)
+        XCTAssertNil(BuildInfo(info: ["BSDownloadCount": 0]).downloadsLine)
+        XCTAssertNil(BuildInfo(info: ["BSDownloadCount": -5]).downloadsLine)
+        XCTAssertNil(BuildInfo(info: ["BSDownloadCount": "270"]).downloadsLine)
+    }
 }

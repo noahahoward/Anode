@@ -7,6 +7,9 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.31.0 — 2026-12-03
+- Settings now says, under the version, how many times Anode has been cloned from GitHub (for example "Cloned from GitHub 270 times"). It is a count of installs from GitHub, not of people, and it comes with the build itself: nothing is sent from your Mac and nothing is looked up.
+
 ## 1.30.5 — 2026-12-03
 - Updating Anode now also stops a second copy that macOS sometimes starts from the new build in the moment the old copy quits. In 1.30.3 and 1.30.4 that copy could keep running beside the installed one.
 

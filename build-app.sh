@@ -17,7 +17,7 @@ ICON="Resources/AppIcon.icon"
 # report can quote what About says and the answer maps to an exact commit —
 # which matters more than usual here, because there is no update mechanism and
 # an installed build may be weeks old.
-VERSION="1.30.5"
+VERSION="1.31.0"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 # Absolute, and resolved through any symlink, because it is written into a
@@ -145,6 +145,14 @@ for script in update.sh uninstall.sh; do
                    && chmod +x "$APP/Contents/Resources/$script"
 done
 
+# How many times the install command had been run when this build was made: the clones column of docs/clone-counts.csv
+# (clone-stats.sh keeps it), added up, and written into the plist so Settings can say it without reading the source
+# folder (a checkout under Downloads or Documents is behind a consent dialog) and without any network. Every update
+# pulls the file and rebuilds, so the number moves when the owner pushes a fresher one. Nothing is written when there is
+# no file or no clones: Settings then says nothing.
+DOWNLOADS=""
+[ -f docs/clone-counts.csv ] && DOWNLOADS="$(awk -F, 'NR > 1 && $2 ~ /^[0-9]+$/ { s += $2 } END { if (s > 0) print s }' docs/clone-counts.csv)"
+
 # ── Info.plist ──────────────────────────────────────────────────────────────
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -167,6 +175,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
        ends up rebuilding a stranger's clone. An app with no such key, or whose
        checkout has since moved, simply says so instead. -->
   <key>BSSourcePath</key>              <string>${SOURCE_PATH}</string>
+$( [ -n "$DOWNLOADS" ] && printf '  <key>BSDownloadCount</key>           <integer>%s</integer>' "$DOWNLOADS" )
   <!-- Shown under the version in the About box. GPL §5 asks an interactive
        program to carry its notice where a user can reach it; AppKit takes this
        key for that line and offers no API to set it. -->
