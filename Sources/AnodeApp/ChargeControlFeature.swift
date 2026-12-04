@@ -21,7 +21,8 @@ final class ChargeControlFeature: BetaFeature {
                 + "needs the Anode helper, and so does holding the charge anywhere but 80, 85, 90, 95 or 100%, whether "
                 + "for your limit, Pause When Hot, Drift Below the Limit or Hold Level During Sleep. Ready By holds the "
                 + "battery, at a level it first lets it come down to, and charges it to the limit by a time you "
-                + "choose, waking the Mac if it has to; it needs the Anode helper. Quit Anode before "
+                + "choose, waking the Mac if it has to; it needs the Anode helper. Any day of the week can also be "
+                + "given a limit and a time of its own (By Day of the Week). Quit Anode before "
                 + "removing it by hand (if it ever stopped without quitting, open it and quit it once more first): "
                 + "dragging it to the Trash puts nothing back."
     var layoutChanged: (() -> Void)?
@@ -67,6 +68,16 @@ final class ChargeControlFeature: BetaFeature {
     let readyByLowerLabel = NSTextField(labelWithString: "")
     let readyByLowerStepper = ChargeControlFeature.makeStepper(Double(Settings.chargeReadyByHoldAtMostRange.lowerBound),
                                                                 Double(Settings.chargeReadyByHoldAtMostRange.upperBound))
+    /// Under Ready By: any day of the week with a limit and a Ready By time of its own. Seven of each control below,
+    /// Monday first, in `ChargeSchedule`'s order.
+    let scheduleCheckbox = NSButton(checkboxWithTitle: "By Day of the Week", target: nil, action: nil)
+    let scheduleGrid = NSStackView()
+    let scheduleLimitPopups: [NSPopUpButton] = (0..<7).map { _ in NSPopUpButton(frame: .zero, pullsDown: false) }
+    let scheduleReadyByPopups: [NSPopUpButton] = (0..<7).map { _ in NSPopUpButton(frame: .zero, pullsDown: false) }
+    let scheduleTimePickers: [NSDatePicker] = (0..<7).map { _ in ChargeControlFeature.makeTimePicker() }
+    let scheduleNoteLabel = BetaFeaturesWindowController.wrapping(ChargeControlFeature.scheduleNote,
+                                                                  color: .secondaryLabelColor)
+    private var scheduleDayLabels: [NSTextField] = []
     let statusLabel = BetaFeaturesWindowController.wrapping("")
     /// One more line under the Ready By row, for a helper that controls charging but is too old for Ready By: the status
     /// above stays what the features that work make it.
@@ -89,12 +100,16 @@ final class ChargeControlFeature: BetaFeature {
         self.after = after
         // A quit inside the settle time must not lose a time the person has just chosen.
         quitToken = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
-                                                           queue: .main) { [weak self] _ in self?.commitReadyByTime() }
+                                                           queue: .main) { [weak self] _ in
+                                                               self?.commitReadyByTime()
+                                                               self?.commitScheduleTimes()
+                                                           }
     }
 
     deinit {
         if let quitToken { NotificationCenter.default.removeObserver(quitToken) }
         commitReadyByTime()
+        commitScheduleTimes()
     }
 
     // ── The time, once it has settled ───────────────────────────────────────
@@ -130,6 +145,24 @@ final class ChargeControlFeature: BetaFeature {
         guard let minutes = pendingReadyByMinutes else { return }
         pendingReadyByMinutes = nil
         settings.chargeReadyByMinutes = minutes
+    }
+
+    /// The same wait for the week's times: each day's time that has not been written yet, in minutes after midnight, by
+    /// day (Monday is 0), and what cancels the one wait they share.
+    private(set) var pendingScheduleMinutes: [Int: Int] = [:]
+    private var cancelPendingScheduleTime: (() -> Void)?
+
+    /// Write every day's time that is waiting, now, in one write. Nothing when none is.
+    func commitScheduleTimes() {
+        cancelPendingScheduleTime?()
+        cancelPendingScheduleTime = nil
+        guard !pendingScheduleMinutes.isEmpty else { return }
+        // Emptied first: writing redraws the section, which leaves alone a picker whose time is waiting.
+        let waiting = pendingScheduleMinutes
+        pendingScheduleMinutes = [:]
+        var week = settings.chargeSchedule
+        for (day, minutes) in waiting where (0..<7).contains(day) { week[day].readyBy = .at(minutes) }
+        settings.chargeSchedule = week
     }
 
     /// The zone the times in the status line are written in: the one the controller's calendar follows
@@ -183,6 +216,23 @@ final class ChargeControlFeature: BetaFeature {
         + "\(ChargePolicy.readyByBelowLimit)% below the limit is held wherever it is."
     static func readyByLowerText(level: Int) -> String { "\(level)%" }
 
+    static let scheduleTip = "Give any day of the week its own limit and Ready By time. Days left on Default use the limit "
+        + "and Ready By above."
+    static let scheduleNote = "Each day starts at midnight. A day with a lower limit than the day before starts earlier, an "
+        + "hour for every 10% lower, so the battery has time to come down. A day with a Ready By time starts when Ready By "
+        + "begins working towards that time."
+    /// The limits a day's popup offers besides Default.
+    static let scheduleLimitSteps: [Int] = Array(stride(from: Settings.chargeLimitRange.lowerBound,
+                                                       through: Settings.chargeLimitRange.upperBound, by: 5))
+    /// What a popup's items stand for, as their tags: Default is 0, which no limit is.
+    private enum ReadyByTag { static let useDefault = 0, off = 1, at = 2 }
+
+    /// "Default (7:00 AM)", or "Default (Off)" while the person's own Ready By is off.
+    static func scheduleDefaultReadyByTitle(enabled: Bool, minutes: Int) -> String {
+        guard enabled else { return "Default (Off)" }
+        return "Default (\(shortTime(pickerDate(minutes: minutes), timeZone: utcCalendar.timeZone)))"
+    }
+
     /// What the status line needs besides the status: the battery and the drain as the controller last saw them.
     struct Facts: Equatable {
         /// The charge; nil when not known.
@@ -227,6 +277,7 @@ final class ChargeControlFeature: BetaFeature {
     private static func readyByText(_ d: ChargeDecision, _ r: ReadyByState, _ facts: Facts,
                                     time: (Date) -> String) -> String {
         let by = "reach \(r.raiseTo)% by \(time(r.by))"
+        if r.measuring { return "Measuring how fast this charger charges, then holding until it is time to \(by)" }
         guard let raiseAt = r.raiseAt else { return "Charging to \(by)" }
         if let p = facts.percent, p + 1 < d.osLimit {
             return "Charging to \(d.osLimit)%, then holding until \(time(raiseAt)), then charging to \(by)"
@@ -353,6 +404,7 @@ final class ChargeControlFeature: BetaFeature {
         driftStepper.setAccessibilityLabel("Drift Below the Limit: how far below the limit to recharge")
         heatStepper.setAccessibilityLabel("Pause When Hot: temperature to pause at")
         readyByTimePicker.setAccessibilityLabel("Ready By: the time of day the battery is to be at the limit")
+        buildScheduleGrid()
 
         drainButton.target = self
         drainButton.action = #selector(drainPressed)
@@ -414,8 +466,11 @@ final class ChargeControlFeature: BetaFeature {
         let heatRow = row([heatCheckbox, heatLabel, heatStepper])
         let readyByRow = row([readyByCheckbox, readyByTimePicker])
         let readyByLowerRow = row([readyByLowerCheckbox, readyByLowerLabel, readyByLowerStepper])
+        scheduleCheckbox.target = self
+        scheduleCheckbox.action = #selector(scheduleToggled)
+        scheduleCheckbox.toolTip = Self.scheduleTip
         rows = [limitRow, buttonRow, driftRow, heatRow, sleepCheckbox, drainAutomaticallyCheckbox, readyByRow,
-                readyByLowerRow, readyByNoteLabel]
+                readyByLowerRow, scheduleCheckbox, scheduleGrid, scheduleNoteLabel, readyByNoteLabel]
 
         let column = NSStackView(views: [enableCheckbox] + rows + [statusLabel, installButton, installNoteLabel])
         column.orientation = .vertical
@@ -427,10 +482,42 @@ final class ChargeControlFeature: BetaFeature {
                     Settings.Key.chargeMaxTemperatureC, Settings.Key.chargeHoldDuringSleep,
                     Settings.Key.chargeDrainAutomatically, Settings.Key.chargeReadyByEnabled,
                     Settings.Key.chargeReadyByMinutes, Settings.Key.chargeReadyByLowerEnabled,
-                    Settings.Key.chargeReadyByHoldAtMost]
+                    Settings.Key.chargeReadyByHoldAtMost, Settings.Key.chargeScheduleEnabled,
+                    Settings.Key.chargeSchedule]
         tokens = keys.map { settings.observe($0) { [weak self] in self?.redraw() } }
         redraw()
         return column
+    }
+
+    /// The week: a row for each day, Monday first, of its name, its limit, its Ready By and its time.
+    private func buildScheduleGrid() {
+        let names = ChargeSchedule.dayNames()
+        scheduleGrid.orientation = .vertical
+        scheduleGrid.alignment = .leading
+        scheduleGrid.spacing = 4
+        scheduleDayLabels = names.map { NSTextField(labelWithString: $0) }
+        for i in 0..<7 {
+            let name = names[i]
+            let label = scheduleDayLabels[i]
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.widthAnchor.constraint(equalToConstant: 90).isActive = true
+            let limit = scheduleLimitPopups[i], readyBy = scheduleReadyByPopups[i], time = scheduleTimePickers[i]
+            for popup in [limit, readyBy] {
+                popup.controlSize = .small
+                popup.target = self
+            }
+            limit.action = #selector(scheduleLimitChanged(_:))
+            readyBy.action = #selector(scheduleReadyByChanged(_:))
+            time.target = self
+            time.action = #selector(scheduleTimeChanged(_:))
+            limit.setAccessibilityLabel("\(name): charge limit")
+            readyBy.setAccessibilityLabel("\(name): Ready By")
+            time.setAccessibilityLabel("\(name): Ready By time")
+            let r = NSStackView(views: [label, limit, readyBy, time])
+            r.orientation = .horizontal
+            r.spacing = 8
+            scheduleGrid.addArrangedSubview(r)
+        }
     }
 
     /// Listen to the controller, once per controller. Its other listeners are not affected, nor can they displace
@@ -519,6 +606,47 @@ final class ChargeControlFeature: BetaFeature {
     }
     @objc private func readyByLowerToggled() { settings.chargeReadyByLowerEnabled = readyByLowerCheckbox.state == .on }
     @objc private func readyByLowerStepped() { settings.chargeReadyByHoldAtMost = readyByLowerStepper.integerValue }
+    @objc private func scheduleToggled() {
+        // The times first, as for Ready By: the week is never switched for times the pickers no longer show.
+        let on = scheduleCheckbox.state == .on
+        commitScheduleTimes()
+        settings.chargeScheduleEnabled = on
+    }
+
+    /// One day's limit: Default is the person's own, which is stored as none.
+    @objc private func scheduleLimitChanged(_ sender: NSPopUpButton) {
+        guard let day = scheduleLimitPopups.firstIndex(of: sender) else { return }
+        let tag = sender.selectedItem?.tag ?? 0
+        var week = settings.chargeSchedule
+        week[day].limit = tag == 0 ? nil : tag
+        settings.chargeSchedule = week
+    }
+
+    /// One day's Ready By. A time waiting in that row's picker is taken with it, not lost: "At" writes what the picker
+    /// shows, and Default or Off leave nothing of it to write.
+    @objc private func scheduleReadyByChanged(_ sender: NSPopUpButton) {
+        guard let day = scheduleReadyByPopups.firstIndex(of: sender) else { return }
+        let readyBy: ChargeSchedule.ReadyBy
+        switch sender.selectedItem?.tag ?? ReadyByTag.useDefault {
+        case ReadyByTag.off: readyBy = .off
+        case ReadyByTag.at: readyBy = .at(Self.minutes(ofPickerDate: scheduleTimePickers[day].dateValue))
+        default: readyBy = .useDefault
+        }
+        pendingScheduleMinutes[day] = nil
+        if pendingScheduleMinutes.isEmpty { cancelPendingScheduleTime?(); cancelPendingScheduleTime = nil }
+        var week = settings.chargeSchedule
+        week[day].readyBy = readyBy
+        settings.chargeSchedule = week
+    }
+
+    /// A day's time, once its picker has been still (see `timeSettle`): any day changed in the meantime waits with it.
+    @objc private func scheduleTimeChanged(_ sender: NSDatePicker) {
+        guard let day = scheduleTimePickers.firstIndex(of: sender) else { return }
+        pendingScheduleMinutes[day] = Self.minutes(ofPickerDate: sender.dateValue)
+        cancelPendingScheduleTime?()
+        cancelPendingScheduleTime = after(Self.timeSettle) { [weak self] in self?.commitScheduleTimes() }
+    }
+
     @objc private func readyByTimeChanged() {
         pendingReadyByMinutes = Self.minutes(ofPickerDate: readyByTimePicker.dateValue)
         cancelPendingTime?()
@@ -570,7 +698,9 @@ final class ChargeControlFeature: BetaFeature {
         let cable = c?.isCablePresent ?? false
         let percent = c?.batteryPercent
         let fullChargeRequested = c?.isFullChargeRequested == true, drainRequested = c?.isDrainRequested == true
-        let aboveTarget = percent.map { $0 > ChargePolicy.dischargeTarget(limit: settings.chargeLimit) } ?? true
+        // The limit in force now: the week's, when it is on.
+        let limitNow = c?.effectiveSettings(now: Date()).snapshot.limit ?? settings.chargeLimit
+        let aboveTarget = percent.map { $0 > ChargePolicy.dischargeTarget(limit: limitNow) } ?? true
         let fullChargeCan = fullChargeRequested || cable
         let drainCan = drainRequested || (cable && aboveTarget)
         // Not while it waits out the delay after an unclean exit: it holds nothing yet, and a press would do nothing.
@@ -627,7 +757,12 @@ final class ChargeControlFeature: BetaFeature {
         readyByLowerLabel.stringValue = Self.readyByLowerText(level: settings.chargeReadyByHoldAtMost)
         readyByLowerLabel.textColor = readyBy && lower ? .labelColor : .disabledControlTextColor
 
+        redrawSchedule(usable: usable)
+
         for r in rows { r.isHidden = !on }
+        let scheduleShown = on && settings.chargeScheduleEnabled
+        scheduleGrid.isHidden = !scheduleShown
+        scheduleNoteLabel.isHidden = !scheduleShown
         let readyByNote = usable && c?.readyByNeedsNewerHelper == true
         readyByNoteLabel.stringValue = readyByNote ? ChargeController.readyByNeedsNewerHelperText : ""
         readyByNoteLabel.isHidden = !readyByNote
@@ -671,6 +806,63 @@ final class ChargeControlFeature: BetaFeature {
         installNoteLabel.stringValue = installNote ?? ""
         installNoteLabel.isHidden = installNote == nil
         layoutChanged?()
+    }
+
+    /// The week's controls, from the settings. Reads only; a popup's items are replaced only when they differ, so one
+    /// that has just been chosen from is not rebuilt under the pointer.
+    private func redrawSchedule(usable: Bool) {
+        let scheduleOn = settings.chargeScheduleEnabled
+        scheduleCheckbox.state = scheduleOn ? .on : .off
+        scheduleCheckbox.isEnabled = usable
+        let week = settings.chargeSchedule
+        let ownLimit = settings.chargeLimit, ownMinutes = settings.chargeReadyByMinutes
+        let defaultReadyBy = Self.scheduleDefaultReadyByTitle(enabled: settings.chargeReadyByEnabled, minutes: ownMinutes)
+        for day in 0..<7 {
+            let d = week[day]
+            // A limit written by hand that is not a multiple of 5 is shown as itself.
+            var steps = Self.scheduleLimitSteps
+            if let l = d.limit, !steps.contains(l) { steps.append(l); steps.sort() }
+            var limitItems: [(title: String, tag: Int)] = [(title: "Default (\(ownLimit)%)", tag: 0)]
+            for step in steps { limitItems.append((title: "\(step)%", tag: step)) }
+            Self.fill(scheduleLimitPopups[day], limitItems, selecting: d.limit ?? 0)
+            var tag = ReadyByTag.useDefault
+            var minutes = ownMinutes
+            switch d.readyBy {
+            case .useDefault: break
+            case .off: tag = ReadyByTag.off
+            case .at(let m): tag = ReadyByTag.at; minutes = m
+            }
+            let readyByItems: [(title: String, tag: Int)] = [(title: defaultReadyBy, tag: ReadyByTag.useDefault),
+                                                             (title: "Off", tag: ReadyByTag.off),
+                                                             (title: "At", tag: ReadyByTag.at)]
+            Self.fill(scheduleReadyByPopups[day], readyByItems, selecting: tag)
+            // Not over a time that is waiting to settle: the settings still hold the one before.
+            let picker = scheduleTimePickers[day]
+            if pendingScheduleMinutes[day] == nil, Self.minutes(ofPickerDate: picker.dateValue) != minutes {
+                picker.dateValue = Self.pickerDate(minutes: minutes)
+            }
+            let at = tag == ReadyByTag.at
+            scheduleLimitPopups[day].isEnabled = usable
+            scheduleReadyByPopups[day].isEnabled = usable
+            picker.isEnabled = usable && at
+            if day < scheduleDayLabels.count {
+                scheduleDayLabels[day].textColor = usable ? .labelColor : .disabledControlTextColor
+            }
+        }
+    }
+
+    /// Make a popup's items these titles, with these tags, and select the one with `tag`.
+    private static func fill(_ popup: NSPopUpButton, _ items: [(title: String, tag: Int)], selecting tag: Int) {
+        let same = popup.numberOfItems == items.count
+            && zip(popup.itemArray, items).allSatisfy { $0.0.title == $0.1.title && $0.0.tag == $0.1.tag }
+        if !same {
+            popup.removeAllItems()
+            for item in items {
+                popup.addItem(withTitle: item.title)
+                popup.lastItem?.tag = item.tag
+            }
+        }
+        _ = popup.selectItem(withTag: tag)
     }
 
     /// Redraw once more when "Reconnecting the charger…" runs out; nothing else would say so until the next change.

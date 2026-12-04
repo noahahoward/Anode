@@ -245,7 +245,7 @@ final class ChargeController {
     /// holds nothing. Safe from any thread.
     static func limitForMonitor(settings: Settings, inForce: ChargeLimitInForce) -> Int? {
         guard settings.chargeControlEnabled, !inForce.lifted else { return nil }
-        return inForce.value ?? settings.chargeLimit
+        return inForce.value ?? scheduledLimit(settings)
     }
 
     /// Why there is no charge client, for the section and for the log.
@@ -288,7 +288,7 @@ final class ChargeController {
     /// stays what the other features make it, and the section adds this one sentence about Ready By
     /// (`readyByNeedsNewerHelperText`).
     var readyByNeedsNewerHelper: Bool {
-        running && settings.chargeReadyByEnabled && helper.known && helper.available && !helper.speaksReadyBy
+        running && Self.anyReadyBy(settings) && helper.known && helper.available && !helper.speaksReadyBy
     }
     private var shownReadyByNeedsNewerHelper = false
 
@@ -303,12 +303,41 @@ final class ChargeController {
     /// one. Ready By needs a plan, which is protocol 3; a drain, and any hold that may have to rest anywhere but at 80,
     /// 85, 90, 95 or 100%, need protocol 2, and so does a limit of the person's own that macOS does not take by itself.
     static func helperNeeded(by settings: Settings) -> HelperReach? {
-        if settings.chargeReadyByEnabled { return .readyBy }
+        if anyReadyBy(settings) { return .readyBy }
+        let limits = settings.chargeScheduleInForce.limits(settings.chargeScheduleDefaults)
         if settings.chargeDrainAutomatically || settings.chargeDriftEnabled || settings.chargePauseWhenHotEnabled
-            || settings.chargeHoldDuringSleep || !NativeChargeLimit.isClientSettable(settings.chargeLimit) {
+            || settings.chargeHoldDuringSleep || limits.contains(where: { !NativeChargeLimit.isClientSettable($0) }) {
             return .charge
         }
         return nil
+    }
+
+    /// Ready By is in use: switched on, or given a time by a day of the week.
+    static func anyReadyBy(_ settings: Settings) -> Bool {
+        settings.chargeScheduleInForce.anyReadyBy(settings.chargeScheduleDefaults)
+    }
+
+    /// Set the limit that is in force at `now`: the day's own, when the week is on and the day whose limit is in force
+    /// has one; otherwise the person's own, which every other day goes by too.
+    static func setScheduledLimit(_ value: Int, settings: Settings, now: Date = Date(),
+                                  calendar: Calendar = .autoupdatingCurrent) {
+        if settings.chargeScheduleEnabled {
+            let day = settings.chargeSchedule.resolve(now: now, calendar: calendar,
+                                                      defaults: settings.chargeScheduleDefaults).limitDay
+            var week = settings.chargeSchedule
+            if week[day].limit != nil {
+                week[day].limit = value
+                settings.chargeSchedule = week
+                return
+            }
+        }
+        settings.chargeLimit = value
+    }
+
+    /// The limit the week puts in force at `now`, Ready By aside: the person's own with the week off.
+    static func scheduledLimit(_ settings: Settings, now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) -> Int {
+        guard settings.chargeScheduleEnabled else { return settings.chargeLimit }
+        return settings.chargeSchedule.resolve(now: now, calendar: calendar, defaults: settings.chargeScheduleDefaults).limit
     }
 
     /// Whether this account is the one on screen, from the session's own dictionary
@@ -645,6 +674,23 @@ final class ChargeController {
     private let rateStore: ChargeRateStore
     private var rates: ChargeRate?
     private var meter = ChargeRateMeter()
+    /// What has been measured of each charger and of this battery, in watts (`ChargerSpeed`), kept in this controller's
+    /// settings; loaded on first use.
+    private var speed: ChargerSpeed?
+    private var speedSavedAt: Date?
+    /// What the Mac has used lately, awake (`LoadAverage`): how much of a small charger's power is left for the battery.
+    private var load = LoadAverage()
+    /// Since when the battery has been charging, without a break; nil while it is not.
+    private var chargingSince: Date?
+    /// Measuring the charger just plugged in (`ChargeInputs.measureCharger`): since when; nil while not.
+    private(set) var measuringSince: Date?
+    /// This connection's charger has been measured, or does not need to be: not again until it is unplugged. True to
+    /// begin with: a charger already on the cable when Charge Control starts (an update restarting Anode, say) has been
+    /// charging all along, and is not measured; one plugged in while it runs is.
+    private var measuredThisConnection = true
+    /// The next change of the limit the week makes, as of the last look, when it is the limit in force that changes
+    /// (`ChargeSchedule.Resolved.nextChange`); nil while Ready By governs, or with the week off.
+    private var scheduledChange: ChargeSchedule.Change?
 
     /// What the helper has been told to do while the Mac sleeps, as far as it has said yes.
     struct WakePlan: Equatable {
@@ -657,6 +703,9 @@ final class ChargeController {
         /// Made for a pack paused for heat with no Ready By moment behind it (`heatPausePlan`): `by` is then the same
         /// moment as `raiseAt`, and the plan stands for as long as the pause and the limit it resumes to do.
         var forHeatAlone = false
+        /// Made for the week: the limit in force changes at `raiseAt` (up or down), `by` is that same moment, and the
+        /// plan stands for as long as the week's next change is this one (`scheduledChange`).
+        var forSchedule = false
     }
     /// The plan the helper holds for this controller, if it has said yes to one and nothing has cancelled it since.
     private(set) var wakePlan: WakePlan?
@@ -1306,6 +1355,10 @@ final class ChargeController {
         readyByTimer = nil
         readyByTimerAt = nil
         meter = ChargeRateMeter()
+        chargingSince = nil
+        measuringSince = nil
+        measuredThisConnection = true
+        scheduledChange = nil
         // The debt itself (`cutOwed`) is on disk and outlives this; what was being done about it does not.
         stopDue = false
         cutLost = false
@@ -1714,7 +1767,8 @@ final class ChargeController {
                     Settings.Key.chargePauseWhenHotEnabled, Settings.Key.chargeMaxTemperatureC,
                     Settings.Key.chargeHoldDuringSleep, Settings.Key.chargeDrainAutomatically,
                     Settings.Key.chargeReadyByEnabled, Settings.Key.chargeReadyByMinutes,
-                    Settings.Key.chargeReadyByLowerEnabled, Settings.Key.chargeReadyByHoldAtMost]
+                    Settings.Key.chargeReadyByLowerEnabled, Settings.Key.chargeReadyByHoldAtMost,
+                    Settings.Key.chargeScheduleEnabled, Settings.Key.chargeSchedule]
         keyTokens = keys.map { settings.observe($0) { [weak self] in self?.tick() } }
 
         let t = Timer(timeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
@@ -1807,7 +1861,7 @@ final class ChargeController {
         let limitWaits = !NativeChargeLimit.isClientSettable(d.osLimit) && appliedLimit != d.osLimit
         // Ready By switched on needs a helper too (one that can wake the Mac): without it the hold is silently not in
         // force, and nothing else would look for the helper until the section was next shown.
-        return limitWaits || d.dischargeTo != nil || settings.chargeReadyByEnabled
+        return limitWaits || d.dischargeTo != nil || Self.anyReadyBy(settings)
     }
 
     private func noteHelperNeed(now: Date) {
@@ -2103,11 +2157,13 @@ final class ChargeController {
     /// let go.
     func sendThePlan(deadline: Date, now: Date?) {
         guard sessionActive else { return }
-        let target: (by: Date, limit: Int, raiseAt: Date, forHeatAlone: Bool)
+        let target: (by: Date, limit: Int, raiseAt: Date, forHeatAlone: Bool, forSchedule: Bool)
         if lastDecision?.reason == .readyBy, let hold = lastDecision?.readyBy, let at = hold.raiseAt {
-            target = (hold.by, hold.raiseTo, at, false)
+            target = (hold.by, hold.raiseTo, at, false, false)
         } else if let paused = heatPausePlan(now: now ?? clock()) {
-            target = paused
+            target = (paused.by, paused.limit, paused.raiseAt, paused.forHeatAlone, false)
+        } else if let change = scheduleChangeToPlan(now: now ?? clock()) {
+            target = (change.at, change.limit, change.at, false, true)
         } else {
             return
         }
@@ -2122,18 +2178,23 @@ final class ChargeController {
         let r = helper.sendWaiting(.scheduleChargeLimit(limit: target.limit, at: target.raiseAt),
                                    timeout: Self.timeLeft(deadline))
         planSending = false
+        let verb = target.forSchedule ? "set" : "raise"
         if r?.ok == true {
             wakePlan = WakePlan(by: target.by, limit: target.limit, raiseAt: target.raiseAt,
-                                forHeatAlone: target.forHeatAlone)
+                                forHeatAlone: target.forHeatAlone, forSchedule: target.forSchedule)
             cancelledPlan = nil
-            log("the helper will wake the Mac and raise the limit to \(target.limit)% at \(Self.logTime(target.raiseAt))"
-                + (target.forHeatAlone ? ", when the battery has had time to cool" : ""))
+            log("the helper will wake the Mac and \(verb) the limit to \(target.limit)% at \(Self.logTime(target.raiseAt))"
+                + (target.forHeatAlone ? ", when the battery has had time to cool" : "")
+                + (target.forSchedule ? ", for the week's next day" : ""))
             settle()
             return
         }
         wakePlan = nil
-        log("the helper did not take the plan to raise the limit to \(target.limit)% at "
+        log("the helper did not take the plan to \(verb) the limit to \(target.limit)% at "
             + "\(Self.logTime(target.raiseAt)): \(r?.message ?? "no answer in time")")
+        // The week's change is only missed for this sleep: the limit in force now stays, and the next look puts the
+        // day's in force. Nothing is set aside for it.
+        if target.forSchedule { settle(); return }
         sleepWithoutAWake(deadline: deadline, now: now)
     }
 
@@ -2143,7 +2204,7 @@ final class ChargeController {
     /// without them, put in force inside the sleep's own budget, and the log says what the Mac sleeps with.
     private func sleepWithoutAWake(deadline: Date, now: Date?) {
         let pausedForHeat = lastDecision?.reason == .heat
-        let hadReadyBy = settings.chargeReadyByEnabled && helper.speaksReadyBy && !readyBySetAside
+        let hadReadyBy = Self.anyReadyBy(settings) && helper.speaksReadyBy && !readyBySetAside
         // The link is let go first (nothing is pending), then the limit is decided again.
         readyBySetAside = true
         if pausedForHeat { heatSetAside = true }
@@ -2256,24 +2317,30 @@ final class ChargeController {
         guard let paused = lastDecision, paused.reason == .heat, let b = battery(),
               b.onAC || b.adapterPresent else { return nil }
         let cooled = now.addingTimeInterval(Self.heatCoolingTime)
-        let limit = settings.chargeLimit
-        if settings.chargeReadyByEnabled, helper.speaksReadyBy, b.percent < limit,
-           let by = Self.nextReadyBy(after: now, minutes: settings.chargeReadyByMinutes, calendar: calendar()),
+        let inForce = effectiveSettings(now: now)
+        let limit = inForce.snapshot.limit
+        if inForce.snapshot.readyByEnabled, helper.speaksReadyBy, b.percent < limit, let by = inForce.readyBy,
            by.timeIntervalSince(now) <= readyByWindow {
             if memory.readyBy?.started == true { return (by, limit, cooled, false) }
-            let hold = ChargePolicy.readyByHoldLevel(limit: limit,
-                                                     holdAtMost: settings.chargeSettingsSnapshot().readyByHoldAtMost)
-            let level = min(limit, max(b.percent, hold))
-            let rates = loadedRates()
-            let lead = ChargePolicy.minutesToCharge(from: level, to: limit,
-                                                    rate: rates.rate(forAdapterWatts: b.adapterWatts),
-                                                    rateAbove80: rates.rateAbove80(forAdapterWatts: b.adapterWatts)) * 60
-                + ChargePolicy.readyByMargin
+            // Counted from where the battery is: paused for heat, it is not charged up to the level it would hold at.
+            let climb = climbRates(b, now: now)
+            let lead = ChargePolicy.readyByLead(from: b.percent, to: limit, rate: climb.steady,
+                                                rateAbove80: climb.above80)
             return (by, limit, max(by.addingTimeInterval(-lead), cooled), false)
         }
         let cool = decisionIfCool(b, now: now)
         guard cool.dischargeTo == nil, cool.osLimit > paused.osLimit else { return nil }
         return (cooled, cool.osLimit, cooled, true)
+    }
+
+    /// The week's next change of limit, when the helper is to make it while the Mac sleeps: a higher limit at midnight,
+    /// inside the reach of a plan, with a charger on the cable, and what is decided now is the limit the week puts in
+    /// force. A hold of Ready By's, a pack paused for heat, a drain or Charge to Full have plans and ends of their own.
+    private func scheduleChangeToPlan(now: Date) -> ChargeSchedule.Change? {
+        guard let c = scheduledChange, let d = lastDecision, c.at > now, c.at.timeIntervalSince(now) <= readyByWindow,
+              isCablePresent else { return nil }
+        // Only a raise: a lower limit is put in force as the Mac goes to sleep (`effectiveSettings`).
+        return d.reason == .limit && c.limit > d.osLimit ? c : nil
     }
 
     /// The helper was told to forget the plan to raise the limit: a hold that has ended for a reason of its own (the
@@ -2315,6 +2382,14 @@ final class ChargeController {
             cancelPlan(because: "the Mac is awake and the battery is paused for heat", waitingUntil: waitUntil)
             return
         }
+        // One made for the week stands while the week's next change is still this one, and still wanted.
+        if plan.forSchedule {
+            if sessionActive, helper.speaksReadyBy, let c = scheduleChangeToPlan(now: lastTickNow),
+               c.at == plan.raiseAt, c.limit == plan.limit { return }
+            cancelPlan(because: isCablePresent ? "the week's next change of limit is not this one now"
+                                               : "the charger is unplugged", waitingUntil: waitUntil)
+            return
+        }
         // One made with no Ready By moment behind it stands while the pack is paused and the limit it resumes to is the
         // same; its moment is not compared, because it is "half an hour after the sleep began", not a time of day.
         if plan.forHeatAlone {
@@ -2329,9 +2404,9 @@ final class ChargeController {
             return
         }
         // A plan made for a pack paused for heat (`heatPausePlan`) stands while the pack is, for the same moment and limit.
-        if sessionActive, helper.speaksReadyBy, lastDecision?.reason == .heat, settings.chargeReadyByEnabled,
-           plan.limit == settings.chargeLimit, (batteryPercent ?? 100) < plan.limit,
-           Self.nextReadyBy(after: lastTickNow, minutes: settings.chargeReadyByMinutes, calendar: calendar()) == plan.by {
+        let inForce = effectiveSettings(now: lastTickNow)
+        if sessionActive, helper.speaksReadyBy, lastDecision?.reason == .heat, inForce.snapshot.readyByEnabled,
+           plan.limit == inForce.snapshot.limit, (batteryPercent ?? 100) < plan.limit, inForce.readyBy == plan.by {
             return
         }
         let why: String
@@ -2509,11 +2584,28 @@ final class ChargeController {
             announce = true
         }
         learnChargeRate(from: b, at: now)
-        var snapshot = settings.chargeSettingsSnapshot()
+        learnChargerSpeed(from: b, at: now)
+        let inForce = effectiveSettings(now: now)
+        var snapshot = inForce.snapshot
         // Set aside for a sleep nothing will wake the Mac from (`sleepWithoutAWake`).
         if heatSetAside { snapshot.pauseWhenHotEnabled = false }
         startAtThePlannedMoment(now: now)
-        let decision = ChargePolicy.decide(snapshot, policyInputs(b, snapshot, now: now), &memory)
+        endMeasuring(b, onAC: onAC, now: now)
+        var inputs = policyInputs(b, snapshot, readyBy: inForce.readyBy, now: now)
+        var decision = ChargePolicy.decide(snapshot, inputs, &memory)
+        if shouldStartMeasuring(decision, b, now: now) {
+            measuringSince = now
+            log("measuring the charger (\(b.adapterWatts.map { "\(Int($0.rounded())) W" } ?? "power not said")): "
+                + "charging for \(Int(Self.measureChargerFor / 60)) minutes before Ready By holds")
+            inputs.measureCharger = true
+            decision = ChargePolicy.decide(snapshot, inputs, &memory)
+        } else if measuringSince != nil, decision.readyBy?.measuring != true {
+            // Something else decides now (unplugged, Charge to Full, a hot pack, the time to charge come): the
+            // measurement is over, with what it has.
+            measuringSince = nil
+            measuredThisConnection = true
+        }
+        scheduledChange = inForce.nextChange
         if decision.endFullCharge && isFullChargeRequested { isFullChargeRequested = false; announce = true }
         if decision.endManualDrain && isDrainRequested {
             isDrainRequested = false
@@ -2569,7 +2661,7 @@ final class ChargeController {
     /// wake it. So once the plan's moment has come, the charge has started for that moment, as it has when the
     /// policy's own estimate says so.
     private func startAtThePlannedMoment(now: Date) {
-        guard let plan = wakePlan, !plan.forHeatAlone, now >= plan.raiseAt,
+        guard let plan = wakePlan, !plan.forHeatAlone, !plan.forSchedule, now >= plan.raiseAt,
               let remembered = memory.readyBy, remembered.moment == plan.by, !remembered.started else { return }
         memory.readyBy?.started = true
     }
@@ -2580,28 +2672,172 @@ final class ChargeController {
     }
 
     /// What the policy is told about this moment, from one reading of the battery.
-    private func policyInputs(_ b: Battery.State, _ snapshot: ChargeSettingsSnapshot, now: Date) -> ChargeInputs {
+    private func policyInputs(_ b: Battery.State, _ snapshot: ChargeSettingsSnapshot, readyBy moment: Date?,
+                              now: Date) -> ChargeInputs {
         // Ready By needs a helper that can wake the Mac: without one (or with one too old to know how) it is not in
         // force and the battery charges to the limit as usual. Holding without it would only stop at the nearest limit
         // macOS takes, which may be below the person's own.
-        let readyBy = snapshot.readyByEnabled && helper.speaksReadyBy && !readyBySetAside
-            ? Self.nextReadyBy(after: now, minutes: snapshot.readyByMinutes, calendar: calendar()) : nil
+        let readyBy = snapshot.readyByEnabled && helper.speaksReadyBy && !readyBySetAside ? moment : nil
+        let climb = climbRates(b, now: now)
         return ChargeInputs(percent: b.percent, onAC: b.onAC || b.adapterPresent,
                             temperatureC: b.temperature_C.flatMap { $0.isFinite ? $0 : nil },
                             sleeping: sleeping, fullCharge: isFullChargeRequested,
                             manualDrain: isDrainRequested, now: now,
-                            readyBy: readyBy, chargeRate: loadedRates().rate(forAdapterWatts: b.adapterWatts),
-                            chargeRateAbove80: loadedRates().rateAbove80(forAdapterWatts: b.adapterWatts),
-                            readyByWindow: readyByWindow)
+                            readyBy: readyBy, chargeRate: climb.steady, chargeRateAbove80: climb.above80,
+                            readyByWindow: readyByWindow, measureCharger: measuringSince != nil && !sleeping)
+    }
+
+    /// The settings the policy decides from at `now`, with the week applied, and the Ready By moment it goes by.
+    ///
+    /// With the week off, the person's own settings and the next moment their time names, as ever. With it on, the
+    /// week's (`ChargeSchedule.resolve`): while the next Ready By moment is inside Ready By's window, that day's limit is
+    /// the limit, so Ready By charges to it and nothing below it charges past it; otherwise the limit the week puts in
+    /// force now, and the next change of it (`nextChange`), which a sleep is planned for (`sendThePlan`).
+    func effectiveSettings(now: Date) -> (snapshot: ChargeSettingsSnapshot, readyBy: Date?,
+                                          nextChange: ChargeSchedule.Change?) {
+        var snapshot = settings.chargeSettingsSnapshot()
+        guard settings.chargeScheduleEnabled else {
+            let by = snapshot.readyByEnabled
+                ? Self.nextReadyBy(after: now, minutes: snapshot.readyByMinutes, calendar: calendar()) : nil
+            return (snapshot, by, nil)
+        }
+        let week = settings.chargeSchedule.resolve(now: now, calendar: calendar(),
+                                                   defaults: settings.chargeScheduleDefaults)
+        if let by = week.readyBy, by.timeIntervalSince(now) <= readyByWindow {
+            snapshot.limit = week.readyByLimit
+            snapshot.readyByEnabled = true
+            return (snapshot, by, nil)
+        }
+        snapshot.readyByEnabled = week.readyBy != nil
+        // Asleep in the evening before a day with a lower limit, the lower one is in force for the sleep: the helper's
+        // planned write has only ever been measured raising a limit macOS was already holding, and a lower one written
+        // to a limit that was off (100%) may not hold. Early, a lower limit only stops the charge sooner; awake again,
+        // the day's own is back until its time.
+        if sleeping, let c = week.nextChange, c.limit < week.limit,
+           c.at.timeIntervalSince(now) <= Self.lowerLimitAheadOfSleep {
+            snapshot.limit = c.limit
+            return (snapshot, week.readyBy, nil)
+        }
+        snapshot.limit = week.limit
+        return (snapshot, week.readyBy, week.nextChange)
+    }
+
+    /// How far ahead of a sleep a day's lower limit is put in force for it: a sleep that begins in the evening before.
+    static let lowerLimitAheadOfSleep: TimeInterval = 6 * 3600
+
+    /// How long a charger just plugged in is charged for, before Ready By holds, to measure it. The first minute is not
+    /// counted (`chargeSettles`): the charger's input reads what it was before until the gauge's next batch.
+    static let measureChargerFor: TimeInterval = 4 * 60
+    static let chargeSettles: TimeInterval = 60
+    /// A charger of the same power seen charging this recently is not measured again: an update that restarts Anode,
+    /// or the same charger plugged back in.
+    static let chargerRemembered: TimeInterval = 2 * 3600
+    /// A cell's voltage when nearly full: watts are turned into percent at the highest voltage the pack reads, so the
+    /// rate is never overstated near the top.
+    static let fullCellVoltage_mV = 4400.0
+
+    /// The measurement has had its time, or the Mac is going to sleep, or the charger was unplugged.
+    private func endMeasuring(_ b: Battery.State, onAC: Bool, now: Date) {
+        if !onAC {
+            measuredThisConnection = false
+            measuringSince = nil
+            return
+        }
+        guard let since = measuringSince,
+              sleeping || now.timeIntervalSince(since) >= Self.measureChargerFor || now < since else { return }
+        measuringSince = nil
+        measuredThisConnection = true
+        log(Self.measuredText(loadedSpeed(), b, load: load.average(at: now), climb: climbRates(b, now: now)))
+    }
+
+    /// What the log says when a measurement ends.
+    static func measuredText(_ speed: ChargerSpeed, _ b: Battery.State?, load: Double?,
+                             climb: ChargerSpeed.ClimbRates?) -> String {
+        var parts: [String] = []
+        if let w = b?.adapterWatts {
+            parts.append(String(format: "the %.0f W charger gives %.1f W", w, speed.supplyWatts(ratedWatts: w)))
+        }
+        if let load { parts.append(String(format: "the Mac uses %.1f W", load)) }
+        if let c = climb {
+            parts.append(String(format: "the climb is counted at %.2f%%/min to 80%%", c.steady)
+                         + (c.above80.map { String(format: " and %.2f%%/min above", $0) } ?? ""))
+        }
+        return "measured the charger" + (parts.isEmpty ? "" : ": " + parts.joined(separator: ", "))
+    }
+
+    /// Ready By is about to hold a battery on a charger just plugged in, without charging it: measure the charger
+    /// first, unless a charger of the same power has been seen charging lately.
+    private func shouldStartMeasuring(_ d: ChargeDecision, _ b: Battery.State, now: Date) -> Bool {
+        // Only where the hold would keep the battery about where it is: one above it is being let come down (Ready By's
+        // "at most", or Hard Drain), and charging it to measure would undo that.
+        guard measuringSince == nil, !measuredThisConnection, !sleeping, !isHardDrainRequested, d.reason == .readyBy,
+              let hold = d.readyBy, hold.isHolding, b.percent >= d.osLimit, b.percent <= d.osLimit + 1,
+              b.percent < hold.raiseTo - 1,
+              // Above this there is little left of the climb to measure, and a battery let come down is not charged.
+              b.percent <= ChargeRate.measuredTaperPercent.upperBound - ChargerSpeed.belowTheLimit else {
+            return false
+        }
+        if let w = b.adapterWatts, loadedSpeed().seen(ratedWatts: w, since: now.addingTimeInterval(-Self.chargerRemembered)) {
+            measuredThisConnection = true
+            return false
+        }
+        return true
+    }
+
+    private func loadedSpeed() -> ChargerSpeed {
+        if let s = speed { return s }
+        let s = ChargerSpeed.decoded(settings.chargerSpeedRecord)
+        speed = s
+        return s
+    }
+
+    /// What the battery is doing now teaches what this charger gives and what the battery takes (`ChargerSpeed`), and
+    /// what the Mac uses (`LoadAverage`).
+    private func learnChargerSpeed(from b: Battery.State, at now: Date) {
+        let batteryW = Double(b.amperage_mA) * Double(b.voltage_mV) / 1e6
+        let inputW = b.adapterInput_mW.map { $0 / 1000 }
+        if b.isCharging && b.onAC {
+            if chargingSince == nil || chargingSince! > now { chargingSince = now }
+        } else {
+            chargingSince = nil
+        }
+        // Awake only, and not while Hard Drain gives the Mac work of Anode's own to come down faster.
+        if !sleeping, !isHardDrainRequested,
+           let w = LoadAverage.watts(onAC: b.onAC, inputW: inputW, batteryW: batteryW) {
+            load.add(w, at: now)
+        }
+        guard let since = chargingSince, now.timeIntervalSince(since) >= Self.chargeSettles, b.percent >= 5,
+              let rated = b.adapterWatts, let input = inputW else { return }
+        var s = loadedSpeed()
+        let reading = ChargerSpeed.Reading(percent: b.percent, inputW: input, amperage_mA: Double(b.amperage_mA),
+                                           fullChargeCapacity_mAh: b.remainingCapacity_mAh * 100 / Double(b.percent),
+                                           ratedWatts: rated, osLimit: lastDecision?.osLimit ?? 100)
+        guard s.learn(reading, at: now) else { return }
+        speed = s
+        if let saved = speedSavedAt, saved <= now, now.timeIntervalSince(saved) < 120 { return }
+        settings.chargerSpeedRecord = s.encoded
+        speedSavedAt = now
+    }
+
+    /// The climb's rates for this charger and this load (`ChargerSpeed.climbRates`).
+    private func climbRates(_ b: Battery.State, now: Date) -> ChargerSpeed.ClimbRates {
+        let fcc = b.percent >= 5 && b.remainingCapacity_mAh > 0 ? b.remainingCapacity_mAh * 100 / Double(b.percent) : nil
+        let cells = (BatteryScale.nominalVoltage(measured_mV: Double(b.voltage_mV)) / BatteryScale.nominalCellVoltage_V)
+            .rounded()
+        return loadedSpeed().climbRates(ratedWatts: b.adapterWatts,
+                                        loadW: load.average(at: now) ?? LoadAverage.unknownWatts,
+                                        fullChargeCapacity_mAh: fcc, fullVoltage_mV: cells * Self.fullCellVoltage_mV,
+                                        bands: loadedRates())
     }
 
     /// What would be decided at this moment if Pause When Hot were not pausing: where the battery goes once the pack
     /// has cooled. Nothing is remembered from it (the memory it works on is a copy).
     private func decisionIfCool(_ b: Battery.State, now: Date) -> ChargeDecision {
-        var snapshot = settings.chargeSettingsSnapshot()
+        let inForce = effectiveSettings(now: now)
+        var snapshot = inForce.snapshot
         snapshot.pauseWhenHotEnabled = false
         var copy = memory
-        return ChargePolicy.decide(snapshot, policyInputs(b, snapshot, now: now), &copy)
+        return ChargePolicy.decide(snapshot, policyInputs(b, snapshot, readyBy: inForce.readyBy, now: now), &copy)
     }
 
     private func loadedRates() -> ChargeRate {
@@ -3083,7 +3319,7 @@ final class ChargeController {
         } else if d.dischargeTo != nil, !helper.available {
             guard helper.known else { return }
             setStatus(.needsHelper(missing ?? Self.drainNeedsHelperText))
-        } else if settings.chargeReadyByEnabled, !helper.speaksReadyBy, !helper.available {
+        } else if Self.anyReadyBy(settings), !helper.speaksReadyBy, !helper.available {
             // Switched on and not in force: it needs a helper that knows how to wake the Mac, and the battery charges to
             // the limit as usual meanwhile. Nothing is said about the helper until it has answered. A helper too old for
             // any charge command says so in the old words; one that speaks protocol 2 does control charging, and says

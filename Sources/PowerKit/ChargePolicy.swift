@@ -66,11 +66,15 @@ public struct ChargeInputs: Equatable {
     /// How far ahead the moment may be for Ready By to hold: `ChargePolicy.readyByWindow`, or less with a helper that
     /// cannot plan a wake that far ahead.
     public var readyByWindow: TimeInterval
+    /// The charger has just been plugged in and Ready By would hold without charging: charge for a few minutes first,
+    /// so how fast this charger charges this Mac can be measured (`ChargerSpeed`). Set by the controller, awake only.
+    public var measureCharger: Bool
 
     public init(percent: Int, onAC: Bool, temperatureC: Double?,
                 sleeping: Bool, fullCharge: Bool, manualDrain: Bool, now: Date,
                 readyBy: Date? = nil, chargeRate: Double = ChargePolicy.chargeRateRange.lowerBound,
-                chargeRateAbove80: Double? = nil, readyByWindow: TimeInterval = ChargePolicy.readyByWindow) {
+                chargeRateAbove80: Double? = nil, readyByWindow: TimeInterval = ChargePolicy.readyByWindow,
+                measureCharger: Bool = false) {
         self.percent = percent
         self.onAC = onAC
         self.temperatureC = temperatureC
@@ -82,6 +86,7 @@ public struct ChargeInputs: Equatable {
         self.chargeRate = chargeRate
         self.chargeRateAbove80 = chargeRateAbove80
         self.readyByWindow = readyByWindow
+        self.measureCharger = measureCharger
     }
 }
 
@@ -134,11 +139,15 @@ public struct ReadyByState: Equatable {
     public var raiseAt: Date?
     /// The level charging goes to: the person's limit.
     public var raiseTo: Int
+    /// Charging for a few minutes, just plugged in, to measure the charger (`ChargeInputs.measureCharger`); the hold
+    /// comes after.
+    public var measuring: Bool
 
-    public init(by: Date, raiseAt: Date?, raiseTo: Int) {
+    public init(by: Date, raiseAt: Date?, raiseTo: Int, measuring: Bool = false) {
         self.by = by
         self.raiseAt = raiseAt
         self.raiseTo = raiseTo
+        self.measuring = measuring
     }
 
     /// Holding, with charging still to start (as opposed to charging for the moment).
@@ -275,8 +284,11 @@ public enum ChargePolicy {
     /// on the fast side, so the charge starts early and not late; awake, the estimate is made again from where the
     /// battery really is at every look.
     public static let readyByComingDownPerHour = 1.5
-    /// How much earlier than the estimate charging starts, to cover the estimate being wrong.
+    /// How much earlier than the estimate charging starts, to cover the estimate being wrong: this, and
+    /// `readyByMarginShare` of the climb on top. A long climb on a small charger is the one the person may open the Mac
+    /// in the middle of and work through, which slows it, so its margin is longer.
     public static let readyByMargin: TimeInterval = 15 * 60
+    public static let readyByMarginShare = 0.15
     /// Above this charge a battery takes its charge slower.
     public static let chargeTaperAbove = 80
     /// How much of its usual rate it charges at above `chargeTaperAbove`, until that has been learned for the charger
@@ -311,6 +323,13 @@ public enum ChargePolicy {
         let tapered = max(0, min(to, chargeTopOffAbove) - max(from, chargeTaperAbove))
         let toppedOff = max(0, to - max(from, chargeTopOffAbove))
         return Double(straight) / r + Double(tapered) / top + Double(toppedOff) / (top * chargeTopOffFactor)
+    }
+
+    /// How long before the moment charging starts for a climb from `from` to `to`: the climb (`minutesToCharge`) and
+    /// its margin (`readyByMargin`, and `readyByMarginShare` of the climb).
+    public static func readyByLead(from: Int, to: Int, rate: Double, rateAbove80: Double? = nil) -> TimeInterval {
+        let climb = minutesToCharge(from: from, to: to, rate: rate, rateAbove80: rateAbove80) * 60
+        return climb * (1 + readyByMarginShare) + readyByMargin
     }
 
     /// Where a discharge stops. The floor only bites if the limit is ever allowed below 10; the
@@ -453,6 +472,11 @@ public enum ChargePolicy {
         }
         guard by.timeIntervalSince(i.now) <= i.readyByWindow else { return nil }
 
+        // Just plugged in: a few minutes of charging first, to measure the charger, before the hold.
+        if i.measureCharger, i.percent < s.limit {
+            return decision(s.limit, ReadyByState(by: by, raiseAt: nil, raiseTo: s.limit, measuring: true))
+        }
+
         // A battery below this is charged up to it, and held there.
         let floor = readyByHoldLevel(limit: s.limit, holdAtMost: s.readyByHoldAtMost)
         // Never above the limit that is in force (a level remembered while the limit was higher is not held above one
@@ -468,19 +492,21 @@ public enum ChargePolicy {
         var remembered = max(m.readyBy?.level ?? i.percent, floor)
         if i.percent > remembered + 1 { remembered = i.percent }
         let level = min(cap, remembered)
-        // The climb is counted from the level it holds at, which is where the battery is heading: a battery below it
-        // (on its way up to the level it charges to, or sagged a point under load) is charged back to it, and holds there. One that is
-        // still above it is counted from where it will have come down to by the moment, which is never below the
-        // level, and never above the limit.
-        var from = level
+        // The climb is counted from where the battery is when it is below the level it holds at: on its way up to it,
+        // or come down under a load the charger cannot keep up with, it may not get back up before the start, and
+        // counting from the level would start the charge late. (It was counted from the level, as though the battery
+        // would always be back there.) A point under the level is a reading that sags and is charged back at once, and
+        // is counted from the level, so the start does not move about with it. One that is still above the level is
+        // counted from where it will have come down to by the moment, which is never below the level, and never above
+        // the limit.
+        var from = i.percent < level - 1 ? i.percent : level
         if i.percent > level {
             let hours = by.timeIntervalSince(i.now) / 3600
             let fallen = i.percent - Int((readyByComingDownPerHour * hours).rounded(.up))
             from = min(s.limit, max(level, fallen))
         }
-        let lead = minutesToCharge(from: from, to: s.limit, rate: i.chargeRate,
-                                   rateAbove80: i.chargeRateAbove80) * 60 + readyByMargin
-        let raiseAt = by.addingTimeInterval(-lead)
+        let raiseAt = by.addingTimeInterval(-readyByLead(from: from, to: s.limit, rate: i.chargeRate,
+                                                         rateAbove80: i.chargeRateAbove80))
         if i.now >= raiseAt {
             m.readyBy = ReadyByMemory(moment: by, level: level, started: true)
             return decision(s.limit, charging)

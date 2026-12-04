@@ -1008,7 +1008,8 @@ public enum FanElevation {
     /// and to keep only while Anode is connected, and it is one event the helper takes away again itself.
     public static let wakeForTheLimit = """
     The helper can also wake the Mac, once, at a time Anode gives it, to raise \
-    the charge limit then (Charge Control's Ready By). It keeps that wake only \
+    the charge limit then (Charge Control's Ready By, or a day of the week \
+    with a higher limit than the day before). It keeps that wake only \
     while Anode stays connected: if you quit Anode, stop the helper or remove \
     it, the wake is cancelled and nothing is written.
     """

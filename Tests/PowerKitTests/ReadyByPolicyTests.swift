@@ -25,9 +25,10 @@ final class ReadyByPolicyTests: XCTestCase {
                      fullCharge: fullCharge, manualDrain: manualDrain, now: now ?? t0, readyBy: by, chargeRate: rate)
     }
 
-    /// The seconds before the moment that charging starts, for a hold at `level` going to `limit`.
+    /// The seconds before the moment that charging starts, for a climb from `level` to `limit`: the climb, 15% of it
+    /// again, and 15 minutes.
     private func lead(level: Int, limit: Int = 80, rate: Double = 0.8) -> TimeInterval {
-        ChargePolicy.minutesToCharge(from: level, to: limit, rate: rate) * 60 + ChargePolicy.readyByMargin
+        ChargePolicy.minutesToCharge(from: level, to: limit, rate: rate) * 60 * 1.15 + 15 * 60
     }
 
     // ── The constants ───────────────────────────────────────────────────────
@@ -38,6 +39,7 @@ final class ReadyByPolicyTests: XCTestCase {
         XCTAssertEqual(ChargePolicy.readyByFloor, 30)
         XCTAssertEqual(ChargePolicy.readyByBelowLimit, 20)
         XCTAssertEqual(ChargePolicy.readyByMargin, 15 * 60)
+        XCTAssertEqual(ChargePolicy.readyByMarginShare, 0.15)
         XCTAssertEqual(ChargePolicy.chargeTaperAbove, 80)
         XCTAssertEqual(ChargePolicy.chargeTaperFactor, 0.4)
         XCTAssertEqual(ChargePolicy.chargeTopOffAbove, 95)
@@ -101,7 +103,7 @@ final class ReadyByPolicyTests: XCTestCase {
         var i = inputs(percent: 85, by: by)
         i.chargeRateAbove80 = 0.2
         let d = ChargePolicy.decide(settings(limit: 100), i, &m)
-        let lead: TimeInterval = (50.0 + 50.0) * 60 + 900   // 10 points at 0.2 a minute, 5 at 0.1, and the margin
+        let lead: TimeInterval = (50.0 + 50.0) * 60 * 1.15 + 900   // 10 points at 0.2 a minute, 5 at 0.1, and the margin
         XCTAssertEqual(by.timeIntervalSince(try XCTUnwrap(d.readyBy?.raiseAt)), lead, accuracy: 1e-6)
     }
 
@@ -125,9 +127,10 @@ final class ReadyByPolicyTests: XCTestCase {
         XCTAssertEqual(d.osLimit, 60, "54% is charged to 20 under the limit of 80, not held where it is")
         XCTAssertEqual(d.reason, .readyBy)
         XCTAssertNil(d.dischargeTo)
-        XCTAssertEqual(d.readyBy, ReadyByState(by: by, raiseAt: by.addingTimeInterval(-lead(level: 60)), raiseTo: 80))
-        // 20 points at 0.8 is 25 minutes, and the margin is 15 more.
-        XCTAssertEqual(by.timeIntervalSince(try XCTUnwrap(d.readyBy?.raiseAt)), 25 * 60 + 15 * 60, accuracy: 1e-6)
+        XCTAssertEqual(d.readyBy, ReadyByState(by: by, raiseAt: by.addingTimeInterval(-lead(level: 54)), raiseTo: 80))
+        // Counted from where the battery is, 54%: 26 points at 0.8 is 32.5 minutes, 15% of that again, and 15 more.
+        XCTAssertEqual(by.timeIntervalSince(try XCTUnwrap(d.readyBy?.raiseAt)), 32.5 * 60 * 1.15 + 15 * 60,
+                       accuracy: 1e-6)
         XCTAssertEqual(m.readyBy, ReadyByMemory(moment: by, level: 60, started: false))
     }
 
@@ -156,8 +159,9 @@ final class ReadyByPolicyTests: XCTestCase {
             let d = ChargePolicy.decide(lowering(to: 80), inputs(percent: p, by: by), &m)
             XCTAssertEqual(d.reason, .readyBy, "\(p)%")
             XCTAssertEqual(d.osLimit, 80, "\(p)% charges to 80, not beyond it")
-            // The start moment is worked out from where it will hold: 80%.
-            XCTAssertEqual(d.readyBy?.raiseAt, by.addingTimeInterval(-lead(level: 80, limit: 100)), "\(p)%")
+            // The start moment is worked out from where the battery is: it may not get to 80 before it. A point under
+            // 80 is counted from 80.
+            XCTAssertEqual(d.readyBy?.raiseAt, by.addingTimeInterval(-lead(level: p < 79 ? p : 80, limit: 100)), "\(p)%")
             XCTAssertEqual(d.readyBy?.raiseTo, 100)
         }
         // Hold No Higher Than switched off: the same 20 under the limit.
@@ -227,7 +231,7 @@ final class ReadyByPolicyTests: XCTestCase {
 
     func testItStartsExactlyAtTheStartMomentAndNotBefore() {
         let by = t0.addingTimeInterval(8 * hour)
-        let start = by.addingTimeInterval(-lead(level: 60))
+        let start = by.addingTimeInterval(-lead(level: 54))
         var m = ChargeMemory()
         let before = ChargePolicy.decide(settings(), inputs(at: start.addingTimeInterval(-1), by: by), &m)
         XCTAssertEqual(before.reason, .readyBy)
@@ -338,16 +342,16 @@ final class ReadyByPolicyTests: XCTestCase {
         let by = t0.addingTimeInterval(10 * hour)
         let d = ChargePolicy.decide(lowering(), inputs(percent: 97, by: by), &m)
         let lead = by.timeIntervalSince(try XCTUnwrap(d.readyBy?.raiseAt))
-        let fromWhereItWillBe: TimeInterval = ChargePolicy.minutesToCharge(from: 82, to: 100, rate: 0.8) * 60 + 900
+        let fromWhereItWillBe: TimeInterval = ChargePolicy.minutesToCharge(from: 82, to: 100, rate: 0.8) * 60 * 1.15 + 900
         XCTAssertEqual(lead, fromWhereItWillBe, accuracy: 1e-6)
-        let fromTheLevel: TimeInterval = ChargePolicy.minutesToCharge(from: 50, to: 100, rate: 0.8) * 60 + 900
+        let fromTheLevel: TimeInterval = ChargePolicy.minutesToCharge(from: 50, to: 100, rate: 0.8) * 60 * 1.15 + 900
         XCTAssertLessThan(lead, fromTheLevel)
         XCTAssertEqual(ChargePolicy.readyByComingDownPerHour, 1.5)
         // Never from below the level, however long there is.
         m = ChargeMemory()
         let long = ChargePolicy.decide(lowering(to: 90), inputs(percent: 97, by: t0.addingTimeInterval(15 * hour)), &m)
         let longLead = t0.addingTimeInterval(15 * hour).timeIntervalSince(try XCTUnwrap(long.readyBy?.raiseAt))
-        let fromNinety: TimeInterval = ChargePolicy.minutesToCharge(from: 90, to: 100, rate: 0.8) * 60 + 900
+        let fromNinety: TimeInterval = ChargePolicy.minutesToCharge(from: 90, to: 100, rate: 0.8) * 60 * 1.15 + 900
         XCTAssertEqual(longLead, fromNinety, accuracy: 1e-6)
     }
 
@@ -364,7 +368,7 @@ final class ReadyByPolicyTests: XCTestCase {
         let there = ChargePolicy.decide(lowering(), inputs(percent: 50, at: t0.addingTimeInterval(4 * hour), by: by), &m)
         XCTAssertEqual(there.osLimit, 50)
         let lead = by.timeIntervalSince(try XCTUnwrap(there.readyBy?.raiseAt))
-        let fromFifty: TimeInterval = ChargePolicy.minutesToCharge(from: 50, to: 100, rate: 0.8) * 60 + 900
+        let fromFifty: TimeInterval = ChargePolicy.minutesToCharge(from: 50, to: 100, rate: 0.8) * 60 * 1.15 + 900
         XCTAssertEqual(lead, fromFifty, accuracy: 1e-6)
     }
 
@@ -409,11 +413,11 @@ final class ReadyByPolicyTests: XCTestCase {
         // Limit 100, held at 80: 15 points at 0.32 a minute and the last 5 at 0.16.
         let by = t0.addingTimeInterval(8 * hour)
         var m = ChargeMemory()
-        let d = ChargePolicy.decide(settings(limit: 100), inputs(by: by), &m)
+        let d = ChargePolicy.decide(settings(limit: 100), inputs(percent: 80, by: by), &m)
         XCTAssertEqual(d.reason, .readyBy)
         XCTAssertEqual(d.osLimit, 80)
         XCTAssertEqual(d.readyBy?.raiseTo, 100)
-        let lead: TimeInterval = (46.875 + 31.25) * 60 + 900
+        let lead: TimeInterval = (46.875 + 31.25) * 60 * 1.15 + 900
         XCTAssertEqual(by.timeIntervalSince(try XCTUnwrap(d.readyBy?.raiseAt)), lead, accuracy: 1e-6)
         // Without the taper the same climb would start 53 minutes later.
         XCTAssertLessThan(try XCTUnwrap(d.readyBy?.raiseAt),
@@ -426,7 +430,7 @@ final class ReadyByPolicyTests: XCTestCase {
         let d = ChargePolicy.decide(settings(limit: 100), inputs(percent: 85, by: by), &m)
         XCTAssertEqual(d.osLimit, 85)
         // 15 points entirely above 80: 10 at 0.32 a minute and the last 5 at 0.16.
-        let lead: TimeInterval = (31.25 + 31.25) * 60 + 900
+        let lead: TimeInterval = (31.25 + 31.25) * 60 * 1.15 + 900
         XCTAssertEqual(by.timeIntervalSince(try XCTUnwrap(d.readyBy?.raiseAt)), lead, accuracy: 1e-6)
     }
 
@@ -454,7 +458,7 @@ final class ReadyByPolicyTests: XCTestCase {
 
     func testOnceStartedItStaysStartedWhateverTheEstimateDoes() {
         let by = t0.addingTimeInterval(8 * hour)
-        let start = by.addingTimeInterval(-lead(level: 60))
+        let start = by.addingTimeInterval(-lead(level: 54))
         var m = ChargeMemory()
         _ = ChargePolicy.decide(settings(), inputs(at: start, by: by), &m)
         // A much faster rate, and more charge, would put the start hours later. It does not stop again.
@@ -574,7 +578,8 @@ final class ReadyByPolicyTests: XCTestCase {
         XCTAssertEqual(lowered.osLimit, 58, "held above the limit, so the battery charges past it")
         XCTAssertEqual(m.readyBy?.level, 58, "the memory still holds the old level")
         XCTAssertEqual(lowered.readyBy?.raiseTo, 58)
-        XCTAssertEqual(lowered.readyBy?.raiseAt, by.addingTimeInterval(-lead(level: 58, limit: 58)))
+        XCTAssertEqual(lowered.readyBy?.raiseAt, by.addingTimeInterval(-lead(level: 55, limit: 58)),
+                       "counted from where the battery is, three points under the hold")
         // Raised again, the remembered 70 is not found again: it followed the limit down, and the level for a limit of
         // 80 is 60.
         let raised = ChargePolicy.decide(settings(limit: 80), inputs(percent: 55, at: t0.addingTimeInterval(120), by: by), &m)

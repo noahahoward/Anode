@@ -7,6 +7,11 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.32.0 — 2026-12-04
+- Charge Control: each day of the week can now have its own charge limit and its own Ready By time (By Day of the Week, under Ready By). Days left on Default use your usual settings. When the next day's limit is lower, it takes over an hour early for every 10% lower (from 100% to 80% at 10 pm) so a full battery has time to come down. A higher limit takes over at midnight and wakes the Mac to do it.
+- Ready By now starts charging based on how fast your charger actually charges and how much power the Mac is using, so a small charger or a busy Mac starts sooner. When you plug in, Anode charges for about 4 minutes to measure that charger before it holds the battery. It also leaves a little more time to spare: 15 minutes plus 15% of the time the charge should take.
+- Ready By now counts from where the battery really is when it has dropped while on the charger, rather than from the level it was held at.
+
 ## 1.31.2 — 2026-12-04
 - Updating Anode no longer lets macOS start the new build as a second copy in the moment the old copy quits. macOS was still finding the new build after it was renamed, so 1.30.5 had to stop that copy afterwards. Now macOS no longer finds the new build until it is installed.
 

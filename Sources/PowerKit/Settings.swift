@@ -101,6 +101,9 @@ public final class Settings {
         public static let chargeReadyByMinutes = "chargeReadyByMinutes"
         public static let chargeReadyByLowerEnabled = "chargeReadyByLowerEnabled"
         public static let chargeReadyByHoldAtMost = "chargeReadyByHoldAtMost"
+        /// Charge Control's week: the switch, and each day's limit and Ready By (`ChargeSchedule`, as JSON).
+        public static let chargeScheduleEnabled = "chargeScheduleEnabled"
+        public static let chargeSchedule = "chargeSchedule"
         /// Ultra Low Power Mode: the switch, and the group ids the owner always wants kept running.
         public static let ultraLowPowerEnabled = "ultraLowPowerEnabled"
         public static let ultraLowPowerAlwaysKeep = "ultraLowPowerAlwaysKeep"
@@ -280,6 +283,7 @@ public final class Settings {
         static let chargeReadyByMinutes = ChargePolicy.defaultReadyByMinutes
         static let chargeReadyByLowerEnabled = true
         static let chargeReadyByHoldAtMost = ChargePolicy.defaultReadyByHoldAtMost
+        static let chargeScheduleEnabled = false
         /// OFF: it freezes background apps and dims the screen, so the owner turns it on.
         static let ultraLowPowerEnabled = false
         /// ON: the mode is slower by design, and this is what keeps what still runs from burning power in bursts. The owner
@@ -418,6 +422,8 @@ public final class Settings {
         var chargeReadyByMinutes: Int
         var chargeReadyByLowerEnabled: Bool
         var chargeReadyByHoldAtMost: Int
+        var chargeScheduleEnabled: Bool
+        var chargeSchedule: ChargeSchedule
         var ultraLowPowerEnabled: Bool
         var ultraLowPowerAlwaysKeep: [String]
         var ultraLowPowerEfficiencyCores: Bool
@@ -1175,6 +1181,61 @@ public final class Settings {
         defaults.synchronize()
     }
 
+    /// Charge Control's week (Beta Features): whether the days' own limits and Ready By times are used. Off until asked
+    /// for, and switching it off keeps the days as they were set.
+    public var chargeScheduleEnabled: Bool {
+        get { Settings.readBool(defaults, Key.chargeScheduleEnabled, Default.chargeScheduleEnabled) }
+        set { writeBool(Key.chargeScheduleEnabled, \.chargeScheduleEnabled, newValue, Default.chargeScheduleEnabled) }
+    }
+
+    /// Each day's limit and Ready By. Every day goes by the person's own settings until it is given something of its
+    /// own. Stored as JSON; anything unreadable reads as that.
+    public var chargeSchedule: ChargeSchedule {
+        get { Settings.readSchedule(defaults) }
+        set {
+            guard newValue != chargeSchedule else { return }
+            lock.lock(); snapshot.chargeSchedule = newValue; lock.unlock()
+            let key = Settings.storageKey(Key.chargeSchedule)
+            if let data = try? JSONEncoder().encode(newValue), let text = String(data: data, encoding: .utf8) {
+                defaults.set(text, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+            notify(Key.chargeSchedule)
+        }
+    }
+
+    private static func readSchedule(_ d: UserDefaults) -> ChargeSchedule {
+        guard let text = d.string(forKey: storageKey(Key.chargeSchedule)), let data = text.data(using: .utf8),
+              let s = try? JSONDecoder().decode(ChargeSchedule.self, from: data) else { return ChargeSchedule() }
+        return s
+    }
+
+    /// The person's own limit and Ready By, which a day with nothing of its own goes by.
+    public var chargeScheduleDefaults: ChargeSchedule.Defaults {
+        ChargeSchedule.Defaults(limit: chargeLimit, readyByEnabled: chargeReadyByEnabled,
+                                readyByMinutes: chargeReadyByMinutes)
+    }
+
+    /// The week as Charge Control goes by it: the person's own settings alone when the week is switched off.
+    public var chargeScheduleInForce: ChargeSchedule {
+        chargeScheduleEnabled ? chargeSchedule : ChargeSchedule()
+    }
+
+    /// What Ready By has measured of each charger and of this battery, as the JSON of a `ChargerSpeed`. Bookkeeping,
+    /// like `chargeRateRecord`: nothing observes it, a write notifies nobody, and it is never shown.
+    public var chargerSpeedRecord: String? {
+        get { defaults.object(forKey: Settings.chargerSpeedRecordKey) as? String }
+        set {
+            if let newValue {
+                defaults.set(newValue, forKey: Settings.chargerSpeedRecordKey)
+            } else {
+                defaults.removeObject(forKey: Settings.chargerSpeedRecordKey)
+            }
+        }
+    }
+    private static let chargerSpeedRecordKey = storageKey("chargerSpeedRecord")
+
     /// Every charge setting `ChargePolicy` decides from, read together.
     ///
     /// The values come through the getters above, so they are already inside their ranges. That is the point of
@@ -1568,6 +1629,8 @@ public final class Settings {
         if old.chargeReadyByMinutes != now.chargeReadyByMinutes { notify(Key.chargeReadyByMinutes) }
         if old.chargeReadyByLowerEnabled != now.chargeReadyByLowerEnabled { notify(Key.chargeReadyByLowerEnabled) }
         if old.chargeReadyByHoldAtMost != now.chargeReadyByHoldAtMost { notify(Key.chargeReadyByHoldAtMost) }
+        if old.chargeScheduleEnabled != now.chargeScheduleEnabled { notify(Key.chargeScheduleEnabled) }
+        if old.chargeSchedule != now.chargeSchedule { notify(Key.chargeSchedule) }
         if old.ultraLowPowerEnabled != now.ultraLowPowerEnabled { notify(Key.ultraLowPowerEnabled) }
         if old.ultraLowPowerAlwaysKeep != now.ultraLowPowerAlwaysKeep { notify(Key.ultraLowPowerAlwaysKeep) }
         if old.ultraLowPowerEfficiencyCores != now.ultraLowPowerEfficiencyCores { notify(Key.ultraLowPowerEfficiencyCores) }
@@ -1812,6 +1875,8 @@ public final class Settings {
                chargeReadyByLowerEnabled: readBool(d, Key.chargeReadyByLowerEnabled, Default.chargeReadyByLowerEnabled),
                chargeReadyByHoldAtMost: readInt(d, Key.chargeReadyByHoldAtMost, Default.chargeReadyByHoldAtMost,
                                                 chargeReadyByHoldAtMostRange),
+               chargeScheduleEnabled: readBool(d, Key.chargeScheduleEnabled, Default.chargeScheduleEnabled),
+               chargeSchedule: readSchedule(d),
                ultraLowPowerEnabled: readBool(d, Key.ultraLowPowerEnabled, Default.ultraLowPowerEnabled),
                ultraLowPowerAlwaysKeep: readAlwaysKeep(d),
                ultraLowPowerEfficiencyCores: readBool(d, Key.ultraLowPowerEfficiencyCores, Default.ultraLowPowerEfficiencyCores),

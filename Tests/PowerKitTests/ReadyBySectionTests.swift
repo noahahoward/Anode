@@ -366,7 +366,8 @@ final class ReadyBySectionTests: XCTestCase {
         settings.chargeReadyByEnabled = true
         let line = f.statusLabel.stringValue
         let moment = ChargeControlFeature.shortTime(at("2026-11-13T07:00:00Z"), timeZone: zone)
-        let start = ChargeControlFeature.shortTime(at("2026-11-13T06:29:00Z"), timeZone: zone)
+        // 16 points at 1% a minute, with 15% and 15 minutes to spare: 33.4 minutes before 7:00.
+        let start = ChargeControlFeature.shortTime(at("2026-11-13T06:26:00Z"), timeZone: zone)
         XCTAssertEqual(line, "Holding at 64% until \(start), then charging to reach 80% by \(moment)")
         XCTAssertFalse(f.statusLabel.isHiddenOrHasHiddenAncestor)
     }
@@ -571,6 +572,8 @@ final class ReadyBySectionTests: XCTestCase {
                      f.readyByTimePicker.accessibilityLabel() ?? "", ChargeControlFeature.readyByTip,
                      ChargeController.readyByNeedsHelperText, ChargeController.helperOutdatedText,
                      ChargeController.readyByNeedsNewerHelperText, f.readyByNoteLabel.stringValue,
+                     f.scheduleCheckbox.title, f.scheduleCheckbox.toolTip ?? "", ChargeControlFeature.scheduleTip,
+                     ChargeControlFeature.scheduleNote, f.scheduleNoteLabel.stringValue,
                      FanElevation.sessionDisclosure, FanElevation.installDisclosure, FanElevation.wakeForTheLimit,
                      FanElevation.installPrompt, HelperVocabulary.sentence]
         shown += HelperVocabulary.commands

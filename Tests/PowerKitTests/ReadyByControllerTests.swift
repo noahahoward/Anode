@@ -143,8 +143,9 @@ final class ReadyByControllerTests: XCTestCase {
 
     /// 07:00 the next morning, which is what the settings say unless a test changes it.
     private let by = ReadyByControllerTests.utc("2026-11-13T07:00:00Z")
-    /// 64 to 80 on a 100 W charger at the guess for it (1.0 a minute) is 16 minutes, and the margin is 15 more.
-    private var raiseAt: Date { by.addingTimeInterval(-(16 * 60 + 15 * 60)) }
+    /// 64 to 80 on a 100 W charger at the guess for it (1.0 a minute) is 16 minutes, and the margin is 15% of that and
+    /// 15 minutes more.
+    private var raiseAt: Date { by.addingTimeInterval(-(16 * 60 * 1.15 + 15 * 60)) }
 
     /// What macOS says before Charge Control has ever touched it.
     private let found = NativeChargeState(mclEnabled: true, mclLimit: 90, optimizedChargingEnabled: true)
@@ -176,9 +177,16 @@ final class ReadyByControllerTests: XCTestCase {
         TestDefaults.destroy(defaults, suiteName)
     }
 
-    /// On the charger that comes with the Mac: 100 W, so the over-65 class.
-    static func plugged(_ percent: Int, ac: Bool = true, charging: Bool = false, watts: Double? = 100) -> Battery.State {
+    /// On the charger that comes with the Mac: 100 W, so the over-65 class. With `capacityKnown` false the gauge gives
+    /// no capacity, and the climb goes by the class's rate alone (`ChargeRate`), as it did before watts were counted.
+    static func plugged(_ percent: Int, ac: Bool = true, charging: Bool = false, watts: Double? = 100,
+                        capacityKnown: Bool = true) -> Battery.State {
         var s = ChargeControllerTests.state(percent, ac: ac, charging: charging)
+        if !capacityKnown {
+            s = Battery.State(percent: percent, isCharging: charging, onAC: ac, cycleCount: 100, voltage_mV: 12_000,
+                              amperage_mA: 0, remainingCapacity_mAh: 0, timeRemaining_min: nil)
+            s.adapterPresent = ac
+        }
         s.adapterWatts = ac ? watts : nil
         return s
     }
@@ -1451,7 +1459,7 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertEqual(plan.raiseAt, raiseAt)
         XCTAssertEqual(client.state?.mclLimit, 50, "asleep, it goes on coming down")
         // Eight hours at a point and a half an hour is twelve points: counted from 85, not from 97 and not from 50.
-        let lead: TimeInterval = ChargePolicy.minutesToCharge(from: 85, to: 100, rate: 1.0) * 60 + ChargePolicy.readyByMargin
+        let lead = ChargePolicy.readyByLead(from: 85, to: 100, rate: 1.0)
         XCTAssertEqual(by.timeIntervalSince(plan.raiseAt), lead, accuracy: 1)
         // The helper raises the limit at its moment, and the Mac wakes with the battery at 88%: it charges.
         client.state?.mclLimit = 100
@@ -1560,23 +1568,23 @@ final class ReadyByControllerTests: XCTestCase {
         battery = Self.plugged(85)
         settings.chargeReadyByEnabled = true
         let lead = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
-        let counted: TimeInterval = (10 / learned + 5 / (learned * 0.5)) * 60 + ChargePolicy.readyByMargin
+        let counted: TimeInterval = (10 / learned + 5 / (learned * 0.5)) * 60 * 1.15 + ChargePolicy.readyByMargin
         XCTAssertEqual(lead, counted, accuracy: 1)
-        let guessed: TimeInterval = 50 * 60 + ChargePolicy.readyByMargin
+        let guessed: TimeInterval = 50 * 60 * 1.15 + ChargePolicy.readyByMargin
         XCTAssertNotEqual(lead, guessed, accuracy: 60, "the guess was used although the taper has been learned")
     }
 
     /// The controller feeds the learner what the battery does, and what it learns changes the start moment.
     func testItLearnsTheChargeRateAndUsesIt() throws {
         settings.chargeReadyByEnabled = false
-        battery = Self.plugged(40, charging: true, watts: 20)
+        battery = Self.plugged(40, charging: true, watts: 20, capacityKnown: false)
         let c = make()
         // One percent a minute for six minutes on a 20 W charger, whose guess is 0.3: a measurement is believed by a
         // factor of 1.5 at most in one step, so the first is 0.45 and the rest of the way is learned over the next ones.
         var t = clockNow
         for s in stride(from: 30.0, through: 360, by: 30) {
             t = clockNow.addingTimeInterval(s)
-            battery = Self.plugged(40 + Int((s / 60).rounded(.down)), charging: true, watts: 20)
+            battery = Self.plugged(40 + Int((s / 60).rounded(.down)), charging: true, watts: 20, capacityKnown: false)
             c.tick(now: t)
         }
         XCTAssertTrue(rateStore.rates.hasLearned(.under30), "nothing was learned")
@@ -1585,24 +1593,24 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertFalse(rateStore.rates.hasLearned(.over65), "another class learned it too")
 
         // Held on the same charger, the start moment is from the learned 0.45 and not from the guess of 0.3.
-        battery = Self.plugged(64, watts: 20)
+        battery = Self.plugged(64, watts: 20, capacityKnown: false)
         settings.chargeReadyByEnabled = true
         let lead = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
         let learned = rateStore.rates.rate(for: .under30)
-        XCTAssertEqual(lead, 16 / learned * 60 + 15 * 60, accuracy: 1, "the learned rate was not the one used")
-        XCTAssertLessThan(lead, 16 / 0.3 * 60 + 15 * 60 - 600, "it is still going by the guess")
+        XCTAssertEqual(lead, 16 / learned * 60 * 1.15 + 15 * 60, accuracy: 1, "the learned rate was not the one used")
+        XCTAssertLessThan(lead, 16 / 0.3 * 60 * 1.15 + 15 * 60 - 600, "it is still going by the guess")
     }
 
     func testTheGuessIsUsedForAChargerNothingHasBeenLearnedFor() throws {
-        battery = Self.plugged(64, watts: 20)    // 0.3 a minute: 16 points is 53.3 minutes
+        battery = Self.plugged(64, watts: 20, capacityKnown: false)    // 0.3 a minute: 16 points is 53.3 minutes
         let c = make()
         let lead = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
-        XCTAssertEqual(lead, 16 / 0.3 * 60 + 15 * 60, accuracy: 1)
-        battery = Self.plugged(64, watts: 45)    // the middle class, 0.8
+        XCTAssertEqual(lead, 16 / 0.3 * 60 * 1.15 + 15 * 60, accuracy: 1)
+        battery = Self.plugged(64, watts: 45, capacityKnown: false)    // the middle class, 0.8
         settings.chargeLimit = 81
         settings.chargeLimit = 80
         let lead2 = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
-        XCTAssertEqual(lead2, 16 / 0.8 * 60 + 15 * 60, accuracy: 1)
+        XCTAssertEqual(lead2, 16 / 0.8 * 60 * 1.15 + 15 * 60, accuracy: 1)
     }
 
     func testWhatWasLearnedIsKeptForTheNextRun() throws {
@@ -1621,7 +1629,7 @@ final class ReadyByControllerTests: XCTestCase {
         controller = c
         settings.chargeControlEnabled = true
         let lead = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
-        XCTAssertEqual(lead, 16 / 1.2 * 60 + 15 * 60, accuracy: 1)
+        XCTAssertEqual(lead, 16 / 1.2 * 60 * 1.15 + 15 * 60, accuracy: 1)
     }
 }
 

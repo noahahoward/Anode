@@ -9,9 +9,11 @@ final class LiveChargeLimit: ChargeLimiting {
 
     init(_ controller: ChargeController, settings: Settings = .shared) { self.controller = controller; self.settings = settings }
 
-    var limit: Int { settings.chargeLimit }
+    /// The limit in force now: the week's when it is on, Ready By aside.
+    var limit: Int { ChargeController.scheduledLimit(settings) }
     var range: ClosedRange<Int> { Settings.chargeLimitRange }
-    func setLimit(_ value: Int) { settings.chargeLimit = value }
+    /// Sets the limit that is in force: the day's own, when the week is on and that day has one, else the person's own.
+    func setLimit(_ value: Int) { ChargeController.setScheduledLimit(value, settings: settings) }
     var softDrainRunning: Bool { controller.isDrainRequested }
     var hardDrainRunning: Bool { controller.isHardDrainRequested }
     var canHardDrain: Bool { controller.hardDrainLevel != nil }
@@ -22,7 +24,9 @@ final class LiveChargeLimit: ChargeLimiting {
     func pressHardDrain() { controller.pressHardDrain() }
 
     func observe(_ changed: @escaping () -> Void) -> AnyObject {
-        [controller.observeChanges(changed), settings.observe(Settings.Key.chargeLimit, changed)] as AnyObject
+        [controller.observeChanges(changed), settings.observe(Settings.Key.chargeLimit, changed),
+         settings.observe(Settings.Key.chargeScheduleEnabled, changed),
+         settings.observe(Settings.Key.chargeSchedule, changed)] as AnyObject
     }
 }
 
