@@ -20,8 +20,9 @@ import PowerKit
 //
 // 2. The window server's, the fallback: SkyLight's `SLSSetMenuBarVisibilityOverrideOnDisplay(connection, display, on)`. Used at once
 //    when a menu opens (until the popover is up), and on its own when the popover cannot be shown: the helper item is not placed in
-//    time, or the menu is on another display. (A popover shown while Anode is hidden with ⌘H does not un-hide it, unlike a panel
-//    with `canHide` left on: measured in a probe app and in Anode, AXHidden stays true and the main window stays away.)
+//    time, Anode is hidden with ⌘H, or the menu is on another display. (A popover shown while Anode is hidden does not bring its
+//    window back, but it turns macOS's own record of Anode to "not hidden" while Anode stays hidden, measured in Anode: another
+//    app's Show All and `NSRunningApplication.unhide()` then cannot bring it back, and hiding again does not set it right.)
 //    MenuBarAgent does not know about this hold: once the pointer has gone down into the menu it may lay its "MenuBarRevealShield"
 //    window over the whole bar, and then the first press on another item only closes Anode's menu. A press that lands on the
 //    shield over macOS's Sound or Battery icon is taken as a press on the icon (`NativeMenuExtraIcon`). The window server keeps this
@@ -173,7 +174,8 @@ final class MenuBarHold {
     /// A test run and the installer test's sandboxed copy never touch the real bar: the window server's switch is global and outlives them.
     static let shared = Settings.isTestRun || AppSandbox.isOn
         ? MenuBarHold(override: NoMenuBarOverride(), record: MemoryMenuBarHoldRecord())
-        : MenuBarHold(override: SkyLightMenuBarOverride(), record: DefaultsMenuBarHoldRecord(), agent: StatusItemPopoverHold())
+        : MenuBarHold(override: SkyLightMenuBarOverride(), record: DefaultsMenuBarHoldRecord(), agent: StatusItemPopoverHold(),
+                      agentMayShow: { !NSApp.isHidden })
 
     /// What MenuBarAgent calls the window it lays over a hidden bar to see the pointer arrive. It can lie over a bar the window server
     /// holds (MenuBarAgent still counts it as hidden), so a press on an icon lands on it instead.
@@ -192,6 +194,8 @@ final class MenuBarHold {
     private let override: MenuBarOverriding
     private let record: MenuBarHoldRecord
     private let agent: MenuBarAgentHolding?
+    /// Whether MenuBarAgent's hold may be made now: not while Anode is hidden with ⌘H (see the top of this file).
+    private let agentMayShow: () -> Bool
     /// The display MenuBarAgent's hold is for: the main one, where the helper item is.
     private let agentDisplay: () -> CGDirectDisplayID
     /// Open menus per display: the Sound menu can open as the Battery one closes, and the bar is let go only when both have.
@@ -202,10 +206,11 @@ final class MenuBarHold {
     private var agentHeld: CGDirectDisplayID?
 
     init(override: MenuBarOverriding, record: MenuBarHoldRecord, agent: MenuBarAgentHolding? = nil,
-         agentDisplay: @escaping () -> CGDirectDisplayID = { CGMainDisplayID() }) {
+         agentMayShow: @escaping () -> Bool = { true }, agentDisplay: @escaping () -> CGDirectDisplayID = { CGMainDisplayID() }) {
         self.override = override
         self.record = record
         self.agent = agent
+        self.agentMayShow = agentMayShow
         self.agentDisplay = agentDisplay
         agent?.onLost = { [weak self] in self?.agentLost() }
     }
@@ -216,7 +221,7 @@ final class MenuBarHold {
         if let n = holders[display] { holders[display] = n + 1; return display }
         // The window server's hold at once, so the bar cannot slide away while MenuBarAgent's is being made.
         let overrode = holdWithOverride(display)
-        let viaAgent = agent != nil && display == agentDisplay()
+        let viaAgent = agent != nil && display == agentDisplay() && agentMayShow()
         guard overrode || viaAgent else { return nil }
         holders[display] = 1
         noteHolding()
