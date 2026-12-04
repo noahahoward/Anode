@@ -252,8 +252,37 @@ if [ "$SIGNED_LOCAL" != "1" ]; then
   codesign --force --sign - "$APP" 2>/dev/null || echo "  (ad-hoc signing skipped)"
 fi
 
-# Nudge Finder/Dock to drop any cached icon for this bundle id.
-touch "$APP"
+# Out of reach until the running copy has quit. macOS's MenuBarAgent can start Anode again 5-9 ms after it quits (a
+# race with the ending process; seen in the system log on 2026-11-30 as "Asked to bootstrap a new process with identity:
+# app<application.dev.anode.app...>", on 2 of 8 quits that day), and launchd starts whichever copy LaunchServices
+# resolves. Once that was this folder's new Anode.app, registered 0.17 s before the quit: a second Anode ran beside the
+# installed one, and the two took each other's charge record for an unclean exit and wrote macOS's own settings down
+# wrong. A folder whose name does not end in .app is not an app to LaunchServices, so nothing can start it.
+STAGED="$APP.staged"
+rm -rf "$STAGED"
+mv "$APP" "$STAGED"
+
+# The pids of Anode apps (not their watchdogs) running from the bundle at $1.
+anode_pids() {
+  ps -axo pid=,command= 2>/dev/null \
+    | awk -v exe="$1/Contents/MacOS/AnodeApp" 'index($0, exe) && $0 !~ /--[a-z-]*watchdog/ { print $1 }' || true
+}
+# End any Anode running from the bundle at $1 (the one macOS started again as the old one quit, or one left running from
+# an earlier build), and wait for it to be gone. SIGTERM: it ends at once, and its charge watchdog puts back anything it
+# was holding, as for any Anode that ends without quitting.
+stop_anodes_from() {
+  local pids pid
+  pids="$(anode_pids "$1")"
+  [ -n "$pids" ] || return 0
+  for pid in $pids; do
+    echo "› stopping an Anode that macOS started again from $1 (pid $pid)"
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ -n "$(anode_pids "$1")" ] || break
+    sleep 0.5
+  done
+}
 
 # Install to ~/Applications and run from THERE, not from the build directory.
 #
@@ -284,9 +313,16 @@ if [ -d "$INSTALL_DIR/Anode.app" ]; then
     pgrep -f "$INSTALL_DIR/Anode.app/Contents/MacOS/AnodeApp" >/dev/null 2>&1 || break
     sleep 0.5
   done
+  # macOS may have started it again in the moment it quit (see STAGED above): give that a moment to show, then end it.
+  sleep 1
+  stop_anodes_from "$INSTALL_DIR/Anode.app"
   rm -rf "$INSTALL_DIR/Anode.app"
 fi
-cp -R "$APP" "$INSTALL_DIR/"
+# A copy started from this folder by an earlier build (the 2026-11-30 case) is stopped too.
+stop_anodes_from "$SOURCE_PATH/$APP"
+cp -R "$STAGED" "$INSTALL_DIR/Anode.app"
+# Nudge Finder/Dock to drop any cached icon for this bundle id.
+touch "$INSTALL_DIR/Anode.app"
 
 # Remove the build-directory copy once it is installed.
 #
@@ -297,8 +333,8 @@ cp -R "$APP" "$INSTALL_DIR/"
 # times because something ran `open Anode.app` from the repo out of habit.
 #
 # The install is the artifact. Deleting the intermediate makes the failure
-# unreachable rather than merely documented.
-rm -rf "$APP"
+# unreachable rather than merely documented. (It is already out of reach under its staged name; see STAGED above.)
+rm -rf "$STAGED"
 
 echo "› installed: $INSTALL_DIR/Anode.app"
 # Printed every build because the pin is per-build: this helper only recognises

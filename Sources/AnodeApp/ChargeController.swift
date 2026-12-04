@@ -1202,8 +1202,8 @@ final class ChargeController {
         case .restored:
             break
         case .handedOver:
-            log("another account's Anode is holding the charge limit, so nothing is put back; it is that Anode's to "
-                + "put back when it quits")
+            log("another account's Anode is holding the charge limit (or a second Anode running in this account is), "
+                + "so nothing is put back; it is that Anode's to put back when it quits")
         case .unreadable(let why):
             log("the shared record of macOS's own settings could not be read (\(why)); nothing is put back from it")
         case .unreachable:

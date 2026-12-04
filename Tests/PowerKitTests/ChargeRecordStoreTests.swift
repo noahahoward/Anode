@@ -199,13 +199,71 @@ final class ChargeRecordStoreTests: XCTestCase {
         XCTAssertEqual(holders(b), [b.me])
     }
 
-    /// The same account again under a new process replaces its old entry.
+    /// The same account again under a new process replaces its old entry, once the old process is gone.
     func testSwitchingOnAgainReplacesThisAccountsOldEntry() {
         let a = store(uid: 501, pid: 100)
         _ = a.acquire(readMacOS: { self.original })
+        live.remove(100)
         let again = store(uid: 501, pid: 101)
         _ = again.acquire(readMacOS: { nil })
         XCTAssertEqual(holders(again), [again.me])
+    }
+
+    // ── A second Anode of this account that is still running ────────────────
+    //
+    // macOS can start Anode again in the moment it quits, so for a while two run in one account (seen 2026-11-30). The
+    // second took the first's live entry for a dead run: it put macOS's settings back under the first's limit and
+    // cleared the record, and the next record wrote that limit down as macOS's own.
+
+    func testASecondRunningCopyOfThisAccountIsNotAnUncleanExit() {
+        let first = store(uid: 501, pid: 100)
+        _ = first.acquire(readMacOS: { self.original })
+        let second = store(uid: 501, pid: 300)
+        guard case .record(let r)? = second.peek() else { return XCTFail() }
+        XCTAssertFalse(second.looksUnclean(r), "a running copy was taken for a run that died holding the limit")
+        // Once it has ended without releasing, it is.
+        live.remove(100)
+        XCTAssertTrue(second.looksUnclean(r))
+    }
+
+    func testASecondRunningCopyOfThisAccountKeepsItsEntryWhenTheOtherSwitchesOn() {
+        let first = store(uid: 501, pid: 100)
+        _ = first.acquire(readMacOS: { self.original })
+        let second = store(uid: 501, pid: 300)
+        XCTAssertEqual(second.acquire(readMacOS: { XCTFail("read macOS"); return nil }), .adopted(original))
+        XCTAssertEqual(holders(second), [first.me, second.me])
+    }
+
+    /// The first copy quits while the second still holds the limit: nothing is put back, and the record (with the true
+    /// original) stays for the second, which puts it back when it quits.
+    func testTheFirstOfTwoCopiesToQuitHandsOverToTheOther() {
+        let first = store(uid: 501, pid: 100)
+        _ = first.acquire(readMacOS: { self.original })
+        let second = store(uid: 501, pid: 300)
+        _ = second.acquire(readMacOS: { nil })
+        XCTAssertEqual(first.release(restore: { _ in XCTFail("put back under the other copy's limit"); return true }),
+                       .handedOver)
+        live.remove(100)
+        XCTAssertEqual(holders(second), [second.me])
+        var restored: NativeChargeState??
+        XCTAssertEqual(second.release(restore: { restored = .some($0); return true }), .restored(true))
+        XCTAssertEqual(restored, .some(.some(original)))
+        XCTAssertEqual(contents(second), ChargeRecordStore.Contents.none)
+    }
+
+    /// One copy ended without quitting (killed as a stray) while the other runs: the watchdog's release, from a
+    /// process that is not a holder, hands over to the copy still running.
+    func testAStrayThatEndedLeavesTheRecordToTheCopyStillRunning() {
+        let installed = store(uid: 501, pid: 100)
+        let stray = store(uid: 501, pid: 300)
+        _ = stray.acquire(readMacOS: { self.original })
+        _ = installed.acquire(readMacOS: { nil })
+        live.remove(300)
+        let watchdog = store(uid: 501, pid: 301)
+        XCTAssertEqual(watchdog.release(restore: { _ in XCTFail("put back under the running copy"); return true }),
+                       .handedOver)
+        XCTAssertEqual(holders(installed), [installed.me])
+        if case .record(let r)? = installed.peek() { XCTAssertEqual(r.original, original) } else { XCTFail() }
     }
 
     func testSwitchingOnWithNoRecordAndAMacOSThatWillNotSayWritesNothing() {
@@ -312,6 +370,11 @@ final class ChargeRecordStoreTests: XCTestCase {
         XCTAssertTrue(unclean([ChargeHolder(uid: 501, pid: 99), ChargeHolder(uid: 502, pid: 200)]),
                       "this account's own entry under another process, whoever else is running")
         XCTAssertTrue(unclean([ChargeHolder(uid: 501, pid: 0)]), "a holder with no known process is stale")
+        _ = store(uid: 501, pid: 300)
+        XCTAssertFalse(unclean([ChargeHolder(uid: 501, pid: 300)]), "a second copy of this account is running")
+        XCTAssertFalse(unclean([me.me, ChargeHolder(uid: 501, pid: 300)]))
+        XCTAssertTrue(unclean([ChargeHolder(uid: 501, pid: 99), ChargeHolder(uid: 501, pid: 300)]),
+                      "this account's entry under a process that is gone, beside a second copy that runs")
     }
 
     // ── An earlier build's record ───────────────────────────────────────────

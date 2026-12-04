@@ -120,11 +120,19 @@ public final class ChargeRecordStore {
         record.holders.filter { $0.uid != me.uid && isLive($0) }
     }
 
-    /// The last run of this account did not release: the record lists it as a holder under another process (that run
-    /// died holding the limit, or this is a second copy), or lists nobody alive at all (an Anode died holding it, or a
-    /// restore was refused). Not when another account's live Anode holds it: that one is not dead.
+    /// Holders other than this process that are running now, of any account. A second Anode of this account (macOS
+    /// can start one as the first quits: see `build-app.sh`) is one: it holds the limit as much as another account's.
+    public func liveOtherProcesses(_ record: SharedChargeRecord) -> [ChargeHolder] {
+        record.holders.filter { $0 != me && isLive($0) }
+    }
+
+    /// The last run of this account did not release: the record lists it as a holder under another process that is
+    /// gone (that run died holding the limit), or lists nobody alive at all (an Anode died holding it, or a restore was
+    /// refused). Not when another account's live Anode holds it, and not when a second Anode of this account that is
+    /// still running does: neither is dead. Taking a running second copy for a dead run put macOS's settings back
+    /// under the copy holding the limit, and the next record wrote that limit down as macOS's own (2026-11-30).
     public func looksUnclean(_ record: SharedChargeRecord) -> Bool {
-        record.holders.contains { $0.uid == me.uid && $0.pid != me.pid }
+        record.holders.contains { $0.uid == me.uid && $0.pid != me.pid && !isLive($0) }
             || !record.holders.contains { isLive($0) }
     }
 
@@ -268,12 +276,13 @@ public final class ChargeRecordStore {
 
     /// Switching on. Under the lock: a record that is there is adopted, whoever holds it, live or stale (a record with
     /// only stale holders means an Anode died holding the limit: its record is the original). Only when there is none
-    /// is macOS read and written down. Stale holders are dropped. nil when the file cannot be had or written.
+    /// is macOS read and written down. Stale holders are dropped; live ones stay, a second running Anode of this
+    /// account too. nil when the file cannot be had or written.
     public func acquire(readMacOS: () -> NativeChargeState?) -> Acquired? {
         withExclusiveLock { s in
             switch s.contents {
             case .record(let r):
-                let kept = r.holders.filter { $0.uid != me.uid && isLive($0) }
+                let kept = liveOtherProcesses(r)
                 guard s.write(SharedChargeRecord(original: r.original, holders: kept + [me])) else { return nil }
                 return .adopted(r.original)
             case .none, .unreadable:
@@ -288,17 +297,19 @@ public final class ChargeRecordStore {
         /// This was the last live holder: `restore` ran. True when it worked and the record was cleared; false keeps
         /// the record, with nobody holding it, for the next launch of any account's Anode to lift.
         case restored(Bool)
-        /// Another account's Anode is alive and holds the limit: nothing was put back and the record stands.
+        /// Another Anode is alive and holds the limit (another account's, or a second one of this account): nothing
+        /// was put back and the record stands.
         case handedOver
         /// The file is there and is not a record: nothing is put back from it.
         case unreadable(String)
     }
 
     /// Putting back (switching off, quitting, uninstalling, lifting after an unclean exit). Under the lock: this
-    /// account and the stale holders are removed. If another live holder remains, nothing is put back and the record
-    /// stays. Otherwise `restore` is called with the original (nil when the file is empty: the record was lost) while
-    /// the lock is held, so that no other Anode switches on in the middle and records half-restored settings, and it
-    /// says whether everything was put back. nil when the file cannot be had or written.
+    /// process and the stale holders are removed. If another live holder remains (another account's Anode, or a second
+    /// one of this account), nothing is put back and the record stays. Otherwise `restore` is called with the original
+    /// (nil when the file is empty: the record was lost) while the lock is held, so that no other Anode switches on in
+    /// the middle and records half-restored settings, and it says whether everything was put back. nil when the file
+    /// cannot be had or written.
     public func release(restore: (NativeChargeState?) -> Bool) -> Released? {
         withExclusiveLock { s in
             switch s.contents {
@@ -307,7 +318,7 @@ public final class ChargeRecordStore {
             case .none:
                 return .restored(restore(nil))
             case .record(let r):
-                let others = liveOthers(r)
+                let others = liveOtherProcesses(r)
                 if !others.isEmpty {
                     guard s.write(SharedChargeRecord(original: r.original, holders: others)) else { return nil }
                     return .handedOver

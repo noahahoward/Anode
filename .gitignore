@@ -1,6 +1,8 @@
 # Build products
 .build/
 *.app/
+# build-app.sh's bundle while the running copy quits (not named .app, so macOS cannot start it)
+*.app.staged/
 DerivedData/
 *.xcuserdatad
 *.xcworkspace/xcuserdata/
