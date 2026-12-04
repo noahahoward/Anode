@@ -7,6 +7,12 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.30.3 — 2026-12-03
+- Updating Anode no longer leaves a second copy running beside the new one. macOS sometimes started Anode again the moment the old copy quit.
+- With two copies of Anode running at once, Charge Control no longer mistakes one for a crash. That mistake could leave your Mac's original charge settings recorded wrong.
+- With "Automatically hide and show the menu bar" on, one click on another menu bar item now also opens it while Anode is hidden with ⌘H and its Sound or Battery menu is open.
+- Behind the scenes: the owner now keeps a running count of how many times Anode's install command has been run, from GitHub's own numbers. Nothing is sent from your Mac, and the app is unchanged.
+
 ## 1.30.2 — 2026-12-03
 - With "Automatically hide and show the menu bar" on, one click on another menu bar item (Control Center, Wi-Fi, an app's menu) now opens it while the Sound or Battery menu is open. In 1.30.1 the first click only closed Anode's menu.
 - The menu bar is now held the way macOS holds it under its own menus, and slides away as usual once the menu closes.
