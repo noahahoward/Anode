@@ -31,8 +31,8 @@ final class MenuBarHoldTests: XCTestCase {
         func answer(_ holds: Bool) { let d = pending; pending = nil; d?(holds) }
     }
 
-    private func agentHold(_ o: FakeOverride, _ r: FakeRecord, _ a: FakeAgent, mayShow: Bool = true) -> MenuBarHold {
-        MenuBarHold(override: o, record: r, agent: a, agentMayShow: { mayShow }, agentDisplay: { 1 })
+    private func agentHold(_ o: FakeOverride, _ r: FakeRecord, _ a: FakeAgent) -> MenuBarHold {
+        MenuBarHold(override: o, record: r, agent: a, agentDisplay: { 1 })
     }
 
     func testOpeningAMenuHoldsTheBarAndClosingItLetsGo() {
@@ -131,15 +131,6 @@ final class MenuBarHoldTests: XCTestCase {
         hold.end(token)
         XCTAssertEqual(o.held, [])
         XCTAssertEqual(r.heldDisplays, [])
-    }
-
-    /// Hidden with ⌘H, Anode shows no popover (its window coming forward would un-hide Anode): the window server holds the bar.
-    func testWhileAnodeIsHiddenOnlyTheWindowServerHolds() {
-        let o = FakeOverride(), r = FakeRecord(), a = FakeAgent()
-        let hold = agentHold(o, r, a, mayShow: false)
-        hold.end(hold.begin(display: 1))
-        XCTAssertEqual(a.starts, 0)
-        XCTAssertEqual(o.calls.map(\.0), [true, false])
     }
 
     func testAMenuOnAnotherDisplayIsHeldByTheWindowServer() {
