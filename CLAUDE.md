@@ -17,6 +17,11 @@ When several kinds are in one push, the biggest wins. Then, in the same push:
    `Anode X.Y.Z`, notes = that version's CHANGELOG entry, no files attached (there is no download), and mark it Latest:
    `gh release create vX.Y.Z --title "Anode X.Y.Z" --notes-file <notes> --verify-tag --latest`. Only after the owner says push.
 
+5. Refresh the clone record: run `./clone-stats.sh` and commit `docs/clone-counts.csv` in the push (it needs `gh` signed in;
+   GitHub keeps only 14 days, so a push that skips it can lose days for good). Do it before `./test.sh --full`, so the tested
+   tree is the pushed one. The next build puts the new total in Settings ("Cloned from GitHub N times"). If `gh` is not
+   signed in, say so to the owner instead of pushing without it.
+
 `Tests/PowerKitTests/ReleaseFilesTests.swift` fails if `VERSION`, the top changelog entry and the note disagree.
 
 ## Every change
