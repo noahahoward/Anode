@@ -262,10 +262,20 @@ STAGED="$APP.staged"
 rm -rf "$STAGED"
 mv "$APP" "$STAGED"
 
-# The pids of Anode apps (not their watchdogs) running from the bundle at $1.
+# The pids of Anode apps running from the bundle at $1, from `ps -axo pid=,args=` lines on stdin. Only the app itself:
+# its whole command line is the binary, alone or with the login agent's argument. Anything else that names the binary is
+# not one: its charge and Ultra watchdogs, Hard Drain's workers and the charge restore are the same binary started with
+# an argument of their own, and this search's own awk has the path in its arguments (1.30.3 matched that awk and
+# "stopped" it on every update, 5 s each).
+anode_pids_in() {
+  awk -v exe="$1/Contents/MacOS/AnodeApp" '{
+    pid = $1
+    sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/[[:space:]]+$/, "")
+    if ($0 == exe || $0 == exe " --opened-at-login") print pid
+  }'
+}
 anode_pids() {
-  ps -axo pid=,command= 2>/dev/null \
-    | awk -v exe="$1/Contents/MacOS/AnodeApp" 'index($0, exe) && $0 !~ /--[a-z-]*watchdog/ { print $1 }' || true
+  { ps -axo pid=,args= 2>/dev/null || true; } | anode_pids_in "$1"
 }
 # End any Anode running from the bundle at $1 (the one macOS started again as the old one quit, or one left running from
 # an earlier build), and wait for it to be gone. SIGTERM: it ends at once, and its charge watchdog puts back anything it

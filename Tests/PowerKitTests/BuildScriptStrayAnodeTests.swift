@@ -44,10 +44,55 @@ final class BuildScriptStrayAnodeTests: XCTestCase {
         XCTAssertLessThan(copy, launch)
     }
 
-    /// Only the app is stopped, never its charge watchdog: that one puts back what a stopped Anode was holding.
-    func testTheWatchdogsAreLeftToDoTheirWork() throws {
+    /// The script's own `anode_pids_in` and `anode_pids`, run by bash with `body` after them; what it printed.
+    private func runSearch(_ body: String, input: String = "") throws -> String {
         let s = try script()
-        XCTAssertTrue(s.contains("$0 !~ /--[a-z-]*watchdog/"), "the stray sweep would stop the charge watchdog too")
+        func function(_ name: String) -> String? {
+            guard let start = s.range(of: "\n\(name)() {\n"),
+                  let end = s.range(of: "\n}\n", range: start.upperBound..<s.endIndex) else { return nil }
+            return String(s[start.lowerBound..<end.upperBound])
+        }
+        let inFn = try XCTUnwrap(function("anode_pids_in"), "build-app.sh has no anode_pids_in")
+        let fn = try XCTUnwrap(function("anode_pids"), "build-app.sh has no anode_pids")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = ["-c", inFn + fn + body]
+        let stdin = Pipe(), stdout = Pipe()
+        p.standardInput = stdin
+        p.standardOutput = stdout
+        try p.run()
+        stdin.fileHandleForWriting.write(Data(input.utf8))
+        try stdin.fileHandleForWriting.close()
+        let out = stdout.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// 1.30.3's search matched its own awk, whose arguments hold the path: every update "stopped an Anode that macOS
+    /// started again" from both places, where nothing ran, and waited 5 s for each.
+    func testTheSearchDoesNotFindItselfWhereNothingRuns() throws {
+        let nowhere = NSTemporaryDirectory() + "nothing-runs-here-\(UUID().uuidString.prefix(8))/Anode.app"
+        XCTAssertEqual(try runSearch("anode_pids '\(nowhere)'"), "")
+    }
+
+    /// Only the app is stopped. Its watchdogs put back what a stopped Anode was holding, and Hard Drain's workers and
+    /// the charge restore are the same binary started for a job of their own; a staged bundle or another copy elsewhere
+    /// is not this bundle.
+    func testOnlyTheAppItselfIsFound() throws {
+        let exe = "/x y/Anode.app/Contents/MacOS/AnodeApp"
+        let lines = [
+            "  101 \(exe)",
+            "102 \(exe) --opened-at-login",
+            "103 \(exe) --charge-watchdog 101",
+            "104 \(exe) --ultra-watchdog 101",
+            "105 \(exe) --hard-drain-worker 101 cpu full",
+            "106 \(exe) --restore-charge-settings",
+            "107 awk -v exe=\(exe) {...}",
+            "108 /x y/Anode.app.staged/Contents/MacOS/AnodeApp",
+            "109 /other/Anode.app/Contents/MacOS/AnodeApp",
+        ]
+        XCTAssertEqual(try runSearch("anode_pids_in '/x y/Anode.app'", input: lines.joined(separator: "\n") + "\n"),
+                       "101\n102\n")
     }
 
     func testTheStagedBundleIsRemovedAndIgnoredByGit() throws {
