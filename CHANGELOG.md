@@ -7,6 +7,11 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.30.1 — 2026-12-03
+- With "Automatically hide and show the menu bar" on, the Sound and Battery menus now keep the menu bar on screen while they are open, as macOS's own menus do. Before, the bar slid away as soon as you moved into the menu and the menu closed with it, so neither could be used.
+- Clicking the Sound or Battery icon again closes its menu on an auto-hiding bar too.
+- While one of these menus is open on an auto-hiding bar, the first click on another menu bar item may only close the menu; click the item again to open it.
+
 ## 1.30.0 — 2026-11-30
 - When you hide Anode with ⌘H, its main window stays hidden. Opening Clipboard History, the Sound or Battery menu or the window switcher used to bring it back, and so did an app entering or leaving full screen with Menu Bar Backdrop on. The same change covers the desktop switcher, Dock previews, the Ultra Low Power confirmation, the Game Mode strip, the window snapping preview and Menu Bar Hider.
 - Menu Bar Backdrop and Menu Bar Hider's covers now stay in place when you press ⌘H. They used to disappear with Anode.

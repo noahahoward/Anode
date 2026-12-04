@@ -5,7 +5,8 @@ import AppKit
 // With "Automatically hide and show the menu bar" on, macOS's own Sound and Battery panels close when the bar slides away (the pointer
 // leaves it). Anode's menus hang from the same icons and stayed on the screen: a tester's menu was still there after the bar was gone and
 // a click elsewhere. While a menu is open it looks, every quarter of a second, whether the bar is on the screen, and closes the menu when
-// it was and is not.
+// it was and is not. Anode's menus now hold an auto-hiding bar down while open (`MenuBarHold`), so this only closes one when the hold
+// could not be made.
 //
 // The bar is a window of the window server at layer 24 ("Menubar", the full width of the screen and about 24 to 40 points tall). Hidden, it
 // is above the top edge (or not listed). It only counts as gone after it was seen: a Mac on which the window cannot be found at all (a

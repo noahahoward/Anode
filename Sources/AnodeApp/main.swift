@@ -310,6 +310,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         // keeps a stuck one from holding this app for long. Set on the system-wide element, it is the default
         // for every element made after.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
+        // A crash or a kill with the Sound or Battery menu open left the menu bar held down for every app: let go of it.
+        MenuBarHold.shared.releaseLeftover()
         // Charge Control's own hold is not a limit the Mac enforces: tell the monitor the limit it holds (nil
         // while it is off), so the charge-limit learner does not learn it and the card names it as the target.
         // The limit actually in force (a hold or Charge to Full included) once the controller knows it: read through a
@@ -2950,6 +2952,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         appAudio?.stop()   // every app back to normal before anything else goes
         soundMenu?.stop()
         batteryMenu?.stop()
+        MenuBarHold.shared.endAll()   // an auto-hiding menu bar held down under an open menu is let go (the window server keeps it otherwise)
         RunTrace.cleanExit()
         fansPane.teardown()
         // Puts macOS's own charge settings back (the limit is in force only while Anode runs: an Anode that breaks

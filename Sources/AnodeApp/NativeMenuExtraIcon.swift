@@ -268,6 +268,14 @@ final class NativeMenuExtraIcon: NativeIconHosting {
         guard expected != 0, AXUIElementGetPid(hit, &owner) == .success, owner == expected else { return nil }
         // Above or below the icon's square the pointer is over the item that holds it (an unnamed group as tall as the bar, whose
         // one child is the icon): that is a click on the icon too.
+        // While Anode holds an auto-hiding bar down under its open menu (`MenuBarHold`), MenuBarAgent keeps the window it watches the
+        // hidden bar with ("MenuBarRevealShield") over the whole bar, so that, not the icon, is under the pointer (measured, macOS 27.3).
+        // A press on it inside the icon's own width is a press on the icon: the menu closes as it does from a shown bar.
+        if MenuBarHold.isHoldingAny, Self.identifier(of: hit) == MenuBarHold.revealShieldIdentifier {
+            lock.lock(); let known = cachedFrame; let bar = cachedBar; lock.unlock()
+            if let known, NativeIconClickGate.isOnCover(point, of: known, bar: bar) { return known }
+            return nil
+        }
         var icon = hit
         if Self.identifier(of: hit) != identifier {
             let children = (Self.attribute(hit, kAXChildrenAttribute) as? [AXUIElement]) ?? []
