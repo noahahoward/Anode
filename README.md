@@ -152,6 +152,13 @@ swift build
 ./.build/debug/anode --ssd          # NVMe SSD health, and what writes to it
 ```
 
+### How many people install it
+
+Nothing is sent from anyone's Mac. The install clones this repository, and GitHub counts clones for the
+owner, but only for the last 14 days. `./clone-stats.sh` (needs `gh`, signed in as someone who can push here)
+saves them into [docs/clone-counts.csv](docs/clone-counts.csv); run it at least every two weeks and commit the
+file. A clone is not a person: bots, the owner's own checkouts and re-installs are in it.
+
 ### Tests
 
 They run on your own Mac; there is no CI service, because the app is AppKit, IOKit and private

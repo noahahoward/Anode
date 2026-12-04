@@ -142,7 +142,8 @@ SUITES_BESIDE=0
 if [ -z "${ANODE_TEST_FILTER:-}" ] && [ -z "${ANODE_SHELL_SUITES:-}" ]; then
   export ANODE_SHELL_SUITES=beside
   SUITES_BESIDE=1
-  for suite in installer-tests watchdog-tests; do
+  # (clone-stats-tests is a few seconds: clone-stats.sh against a stand-in gh, nothing reaching GitHub.)
+  for suite in installer-tests watchdog-tests clone-stats-tests; do
     [ -x "Tests/$suite.sh" ] || continue
     suite_args=()
     [ "$suite" = installer-tests ] && [ "$MODE" = "--full" ] && suite_args=(--full)
