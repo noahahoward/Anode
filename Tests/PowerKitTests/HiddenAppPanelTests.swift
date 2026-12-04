@@ -21,7 +21,7 @@ final class HiddenAppPanelTests: XCTestCase {
     func testTheOthersSayItToo() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         for name in ["WindowSwitcher", "DesktopSwitcher", "DockPreviews", "UltraConfirmPanel", "BarPillWindow", "WindowDragSnapping",
-                     "SystemPanelDriver", "PanelFade", "MenuBarBackdrop", "BarCoverWindows"] {
+                     "SystemPanelDriver", "PanelFade", "MenuBarBackdrop", "BarCoverWindows", "MenuBarHold"] {
             let text = try String(contentsOf: root.appendingPathComponent("Sources/AnodeApp/\(name).swift"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.hasPrefix("//") }
             XCTAssertTrue(lines.contains { $0.hasPrefix("panel.canHide = false") || $0.hasPrefix("p.canHide = false") || $0.hasPrefix("w.canHide = false") },

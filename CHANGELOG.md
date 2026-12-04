@@ -7,6 +7,10 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.30.2 — 2026-12-03
+- With "Automatically hide and show the menu bar" on, one click on another menu bar item (Control Center, Wi-Fi, an app's menu) now opens it while the Sound or Battery menu is open. In 1.30.1 the first click only closed Anode's menu.
+- The menu bar is now held the way macOS holds it under its own menus, and slides away as usual once the menu closes.
+
 ## 1.30.1 — 2026-12-03
 - With "Automatically hide and show the menu bar" on, the Sound and Battery menus now keep the menu bar on screen while they are open, as macOS's own menus do. Before, the bar slid away as soon as you moved into the menu and the menu closed with it, so neither could be used.
 - Clicking the Sound or Battery icon again closes its menu on an auto-hiding bar too.

@@ -21,6 +21,20 @@ final class MenuBarHoldTests: XCTestCase {
         var heldDisplays: [CGDirectDisplayID] = []
     }
 
+    /// MenuBarAgent's hold: answers when the test says.
+    private final class FakeAgent: MenuBarAgentHolding {
+        var onLost: (() -> Void)?
+        var starts = 0, stops = 0
+        var pending: ((Bool) -> Void)?
+        func start(_ done: @escaping (Bool) -> Void) { starts += 1; pending = done }
+        func stop() { stops += 1 }
+        func answer(_ holds: Bool) { let d = pending; pending = nil; d?(holds) }
+    }
+
+    private func agentHold(_ o: FakeOverride, _ r: FakeRecord, _ a: FakeAgent, mayShow: Bool = true) -> MenuBarHold {
+        MenuBarHold(override: o, record: r, agent: a, agentMayShow: { mayShow }, agentDisplay: { 1 })
+    }
+
     func testOpeningAMenuHoldsTheBarAndClosingItLetsGo() {
         let o = FakeOverride(), r = FakeRecord()
         let hold = MenuBarHold(override: o, record: r)
@@ -91,6 +105,83 @@ final class MenuBarHoldTests: XCTestCase {
         let o = FakeOverride(), r = FakeRecord()
         MenuBarHold(override: o, record: r).releaseLeftover()
         XCTAssertTrue(o.calls.isEmpty)
+    }
+
+    /// MenuBarAgent's hold is the one kept: the window server's holds the bar only until MenuBarAgent's is made, so no shield comes.
+    func testMenuBarAgentsHoldTakesOverFromTheWindowServers() {
+        let o = FakeOverride(), r = FakeRecord(), a = FakeAgent()
+        let hold = agentHold(o, r, a)
+        let token = hold.begin(display: 1)
+        XCTAssertEqual(o.held, [1], "held at once")
+        XCTAssertEqual(a.starts, 1)
+        a.answer(true)
+        XCTAssertEqual(o.held, [], "the window server's hold is let go")
+        XCTAssertEqual(r.heldDisplays, [], "nothing outlives Anode now")
+        hold.end(token)
+        XCTAssertEqual(a.stops, 1)
+        XCTAssertEqual(o.held, [])
+    }
+
+    func testWhenMenuBarAgentsHoldCannotBeMadeTheWindowServersStays() {
+        let o = FakeOverride(), r = FakeRecord(), a = FakeAgent()
+        let hold = agentHold(o, r, a)
+        let token = hold.begin(display: 1)
+        a.answer(false)
+        XCTAssertEqual(o.held, [1])
+        hold.end(token)
+        XCTAssertEqual(o.held, [])
+        XCTAssertEqual(r.heldDisplays, [])
+    }
+
+    /// Hidden with ⌘H, Anode shows no popover (its window coming forward would un-hide Anode): the window server holds the bar.
+    func testWhileAnodeIsHiddenOnlyTheWindowServerHolds() {
+        let o = FakeOverride(), r = FakeRecord(), a = FakeAgent()
+        let hold = agentHold(o, r, a, mayShow: false)
+        hold.end(hold.begin(display: 1))
+        XCTAssertEqual(a.starts, 0)
+        XCTAssertEqual(o.calls.map(\.0), [true, false])
+    }
+
+    func testAMenuOnAnotherDisplayIsHeldByTheWindowServer() {
+        let o = FakeOverride(), r = FakeRecord(), a = FakeAgent()
+        let hold = agentHold(o, r, a)
+        hold.end(hold.begin(display: 2))
+        XCTAssertEqual(a.starts, 0)
+        XCTAssertEqual(o.calls.map(\.0), [true, false])
+    }
+
+    /// The menu closed before MenuBarAgent answered: the late answer changes nothing.
+    func testALateAnswerAfterTheMenuClosedIsIgnored() {
+        let o = FakeOverride(), r = FakeRecord(), a = FakeAgent()
+        let hold = agentHold(o, r, a)
+        hold.end(hold.begin(display: 1))
+        XCTAssertEqual(a.stops, 1)
+        a.answer(false)
+        XCTAssertEqual(o.held, [], "not held again")
+        XCTAssertEqual(r.heldDisplays, [])
+    }
+
+    /// macOS closed the popover with a menu still open: the window server holds the bar again.
+    func testLosingMenuBarAgentsHoldFallsBackToTheWindowServers() {
+        let o = FakeOverride(), r = FakeRecord(), a = FakeAgent()
+        let hold = agentHold(o, r, a)
+        let token = hold.begin(display: 1)
+        a.answer(true)
+        a.onLost?()
+        XCTAssertEqual(o.held, [1])
+        hold.end(token)
+        XCTAssertEqual(o.held, [])
+        XCTAssertEqual(a.stops, 0, "nothing of MenuBarAgent's left to stop")
+    }
+
+    func testQuittingStopsMenuBarAgentsHold() {
+        let o = FakeOverride(), r = FakeRecord(), a = FakeAgent()
+        let hold = agentHold(o, r, a)
+        _ = hold.begin(display: 1)
+        a.answer(true)
+        hold.endAll()
+        XCTAssertEqual(a.stops, 1)
+        XCTAssertEqual(o.held, [])
     }
 
     /// A test run never holds this Mac's real bar (the window server's switch is global and outlives the process).
