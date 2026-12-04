@@ -17,7 +17,7 @@ ICON="Resources/AppIcon.icon"
 # report can quote what About says and the answer maps to an exact commit —
 # which matters more than usual here, because there is no update mechanism and
 # an installed build may be weeks old.
-VERSION="1.30.4"
+VERSION="1.30.5"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 # Absolute, and resolved through any symlink, because it is written into a
@@ -257,7 +257,9 @@ fi
 # app<application.dev.anode.app...>", on 2 of 8 quits that day), and launchd starts whichever copy LaunchServices
 # resolves. Once that was this folder's new Anode.app, registered 0.17 s before the quit: a second Anode ran beside the
 # installed one, and the two took each other's charge record for an unclean exit and wrote macOS's own settings down
-# wrong. A folder whose name does not end in .app is not an app to LaunchServices, so nothing can start it.
+# wrong. A folder whose name does not end in .app is not opened as an app by name, but that is not enough: on 2026-12-03
+# (1.30.4's own update) macOS started this staged bundle in the same second the old copy quit, so a copy running from it
+# is stopped too, below.
 STAGED="$APP.staged"
 rm -rf "$STAGED"
 mv "$APP" "$STAGED"
@@ -328,8 +330,10 @@ if [ -d "$INSTALL_DIR/Anode.app" ]; then
   stop_anodes_from "$INSTALL_DIR/Anode.app"
   rm -rf "$INSTALL_DIR/Anode.app"
 fi
-# A copy started from this folder by an earlier build (the 2026-11-30 case) is stopped too.
+# A copy started from this folder by an earlier build (the 2026-11-30 case) is stopped too, and one macOS started from the
+# staged bundle as the old copy quit (the 2026-12-03 case).
 stop_anodes_from "$SOURCE_PATH/$APP"
+stop_anodes_from "$SOURCE_PATH/$STAGED"
 cp -R "$STAGED" "$INSTALL_DIR/Anode.app"
 # Nudge Finder/Dock to drop any cached icon for this bundle id.
 touch "$INSTALL_DIR/Anode.app"

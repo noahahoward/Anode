@@ -7,6 +7,9 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.30.5 — 2026-12-03
+- Updating Anode now also stops a second copy that macOS sometimes starts from the new build in the moment the old copy quits. In 1.30.3 and 1.30.4 that copy could keep running beside the installed one.
+
 ## 1.30.4 — 2026-12-03
 - Opening the Sound or Battery menu while Anode is hidden with ⌘H no longer leaves macOS believing Anode is shown. Another app's Show All brings it back again. On an auto-hiding menu bar, while Anode is hidden, the first click on another menu bar item goes back to only closing Anode's menu, as in 1.30.2.
 - Updating Anode no longer reports stopping a second copy that wasn't there, and no longer waits an extra 10 seconds. It also no longer risks stopping Anode's own helper processes during an update.

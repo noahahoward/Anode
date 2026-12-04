@@ -27,7 +27,7 @@ final class BuildScriptStrayAnodeTests: XCTestCase {
         let s = try script()
         XCTAssertTrue(s.contains("STAGED=\"$APP.staged\""), "the staged name must not end in .app")
         guard let staged = position(of: "mv \"$APP\" \"$STAGED\"", in: s),
-              let quit = position(of: "to quit' >/dev/null", in: s) else { return }
+              let quit = position(of: "to quit' >/dev/null", in: s) else { return XCTFail("staging or the quit is missing from build-app.sh") }
         XCTAssertLessThan(staged, quit, "the bundle is still an app, at the build folder, while the old copy quits")
     }
 
@@ -36,11 +36,17 @@ final class BuildScriptStrayAnodeTests: XCTestCase {
         guard let quit = position(of: "to quit' >/dev/null", in: s),
               let installed = position(of: "stop_anodes_from \"$INSTALL_DIR/Anode.app\"", in: s),
               let build = position(of: "stop_anodes_from \"$SOURCE_PATH/$APP\"", in: s),
+              let staged = position(of: "stop_anodes_from \"$SOURCE_PATH/$STAGED\"", in: s),
               let copy = position(of: "cp -R \"$STAGED\" \"$INSTALL_DIR/Anode.app\"", in: s),
-              let launch = position(of: "echo \"› launching…\"", in: s) else { return }
+              let launch = position(of: "echo \"› launching…\"", in: s) else {
+            return XCTFail("a step of the install is missing from build-app.sh")
+        }
         XCTAssertLessThan(quit, installed)
         XCTAssertLessThan(installed, copy)
         XCTAssertLessThan(build, copy)
+        // macOS started the staged bundle itself as the old copy quit (measured 2026-12-03): that copy is stopped too.
+        XCTAssertLessThan(quit, staged)
+        XCTAssertLessThan(staged, copy)
         XCTAssertLessThan(copy, launch)
     }
 
