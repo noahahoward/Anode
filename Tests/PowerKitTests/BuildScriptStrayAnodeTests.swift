@@ -31,6 +31,23 @@ final class BuildScriptStrayAnodeTests: XCTestCase {
         XCTAssertLessThan(staged, quit, "the bundle is still an app, at the build folder, while the old copy quits")
     }
 
+    /// LaunchServices follows a registered bundle through `mv` and takes the newest build when MenuBarAgent restarts the
+    /// old copy (measured 2026-12-03), so the staged bundle's registration is removed before the quit.
+    func testTheStagedBundleIsUnregisteredBeforeTheRunningCopyQuits() throws {
+        let s = try script()
+        XCTAssertTrue(s.contains("LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                                 + "LaunchServices.framework/Support/lsregister"))
+        guard let staged = position(of: "mv \"$APP\" \"$STAGED\"", in: s),
+              let unregister = position(of: "\"$LSREGISTER\" -u \"$SOURCE_PATH/$STAGED\"", in: s),
+              let unregisterBuild = position(of: "\"$LSREGISTER\" -u \"$SOURCE_PATH/$APP\"", in: s),
+              let quit = position(of: "to quit' >/dev/null", in: s) else {
+            return XCTFail("staging, its unregistering or the quit is missing from build-app.sh")
+        }
+        XCTAssertLessThan(staged, unregister)
+        XCTAssertLessThan(unregister, quit, "the staged bundle is still registered while the old copy quits")
+        XCTAssertLessThan(unregisterBuild, quit)
+    }
+
     func testWhatCameBackIsStoppedFromBothPlacesBeforeTheInstall() throws {
         let s = try script()
         guard let quit = position(of: "to quit' >/dev/null", in: s),

@@ -7,6 +7,9 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.31.2 — 2026-12-04
+- Updating Anode no longer lets macOS start the new build as a second copy in the moment the old copy quits. macOS was still finding the new build after it was renamed, so 1.30.5 had to stop that copy afterwards. Now macOS no longer finds the new build until it is installed.
+
 ## 1.31.1 — 2026-12-04
 - Nothing changes in how Anode works. From now on every release also refreshes the saved GitHub clone count, so the number Settings shows under the version stays current.
 

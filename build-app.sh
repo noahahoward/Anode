@@ -17,7 +17,7 @@ ICON="Resources/AppIcon.icon"
 # report can quote what About says and the answer maps to an exact commit —
 # which matters more than usual here, because there is no update mechanism and
 # an installed build may be weeks old.
-VERSION="1.31.1"
+VERSION="1.31.2"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 # Absolute, and resolved through any symlink, because it is written into a
@@ -266,12 +266,22 @@ fi
 # app<application.dev.anode.app...>", on 2 of 8 quits that day), and launchd starts whichever copy LaunchServices
 # resolves. Once that was this folder's new Anode.app, registered 0.17 s before the quit: a second Anode ran beside the
 # installed one, and the two took each other's charge record for an unclean exit and wrote macOS's own settings down
-# wrong. A folder whose name does not end in .app is not opened as an app by name, but that is not enough: on 2026-12-03
-# (1.30.4's own update) macOS started this staged bundle in the same second the old copy quit, so a copy running from it
-# is stopped too, below.
+# wrong.
+#
+# A new name alone does not put it out of reach (1.30.4's own update started this staged bundle in the same second the old
+# copy quit). Measured 2026-12-03 with a probe bundle: when MenuBarAgent restarts the old copy's launchd job, LaunchServices
+# looks the bundle id up again and takes the newest build it has registered. It keeps a bookmark to each registered
+# bundle, which follows `mv` to any name, and once a path has been registered, Spotlight (mds) registers every new bundle
+# that appears there: 0.12 s before that quit, "bundle … node has changed … registered on behalf of pid 372". So the
+# registration is removed: after `lsregister -u` nothing finds the bundle, and a new build at the same path is not
+# registered again. A bundle never registered stays unregistered (assembled, signed and renamed, 40 s later). A copy
+# that runs from here anyway is still stopped, below.
 STAGED="$APP.staged"
 rm -rf "$STAGED"
 mv "$APP" "$STAGED"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -u "$SOURCE_PATH/$STAGED" >/dev/null 2>&1 || true
+"$LSREGISTER" -u "$SOURCE_PATH/$APP" >/dev/null 2>&1 || true
 
 # The pids of Anode apps running from the bundle at $1, from `ps -axo pid=,args=` lines on stdin. Only the app itself:
 # its whole command line is the binary, alone or with the login agent's argument. Anything else that names the binary is
