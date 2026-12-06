@@ -80,10 +80,12 @@ final class LocalAPIChargeActionsTests: XCTestCase {
         settings.chargeSchedule = week
         settings.chargeScheduleEnabled = true
         let c = make()
-        XCTAssertEqual(c.apiSetLimit(70), .done)
-        XCTAssertEqual(ChargeController.scheduledLimit(settings), 70)
+        // Lower than the other days, so the answer does not depend on the time of day: a LOWER limit tomorrow takes over an
+        // hour early for every 10%, and a test run late in the evening (this uses the real clock) would see tomorrow's.
+        XCTAssertEqual(c.apiSetLimit(50), .done)
+        XCTAssertEqual(ChargeController.scheduledLimit(settings), 50)
         XCTAssertEqual(settings.chargeLimit, 100, "the person's own limit is left alone")
-        XCTAssertEqual(c.apiState.limitAsSet, 70)
+        XCTAssertEqual(c.apiState.limitAsSet, 50)
     }
 
     // ── Charge to Full ──────────────────────────────────────────────────────

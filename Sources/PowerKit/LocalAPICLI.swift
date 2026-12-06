@@ -154,10 +154,46 @@ public enum LocalAPICLI {
         return m
     }
 
+    /// The reply laid out for a person. The text is re-indented, not parsed and written again: `JSONSerialization` writes a
+    /// Double with seventeen digits, and 78.6 would come back as 78.599999999999994.
     private static func pretty(_ body: Data) -> String {
-        guard let o = try? JSONSerialization.jsonObject(with: body),
-              let data = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return String(data: body, encoding: .utf8) ?? "" }
-        return text
+        guard (try? JSONSerialization.jsonObject(with: body)) != nil, let text = String(data: body, encoding: .utf8) else {
+            return String(data: body, encoding: .utf8) ?? ""
+        }
+        return indented(text)
+    }
+
+    /// Valid JSON text with two-space indentation and `": "` after each key. Strings are copied as they are; an empty `{}` or
+    /// `[]` stays on one line.
+    static func indented(_ json: String) -> String {
+        var out = ""
+        var level = 0
+        var inString = false, escaped = false
+        // After an opening bracket the line break waits for the next character: a closing one means the container is empty.
+        var pendingOpen = false
+        func newline() { out += "\n" + String(repeating: "  ", count: level) }
+        for ch in json {
+            if inString {
+                out.append(ch)
+                if escaped { escaped = false } else if ch == "\\" { escaped = true } else if ch == "\"" { inString = false }
+                continue
+            }
+            if ch == " " || ch == "\n" || ch == "\t" || ch == "\r" { continue }
+            if pendingOpen {
+                pendingOpen = false
+                if ch == "}" || ch == "]" { out.append(ch); continue }
+                level += 1
+                newline()
+            }
+            switch ch {
+            case "\"": inString = true; out.append(ch)
+            case "{", "[": out.append(ch); pendingOpen = true
+            case "}", "]": level -= 1; newline(); out.append(ch)
+            case ",": out.append(ch); newline()
+            case ":": out += ": "
+            default: out.append(ch)
+            }
+        }
+        return out
     }
 }

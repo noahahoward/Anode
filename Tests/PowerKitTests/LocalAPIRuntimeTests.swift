@@ -61,17 +61,26 @@ final class LocalAPIRuntimeTests: XCTestCase {
     }
 
     /// The status of the answer; -1 when the connection was refused (the port is closed); nil when it was made and never answered.
-    private func viaWeb(_ port: UInt16, headers: [String: String], path: String = "/v1/battery") -> Int? {
+    /// `expectOpen`: the port is meant to be open, so a refused connection is tried again a few times (it can be refused for a
+    /// moment on a busy Mac) before it counts as -1; when it is meant to be closed the first refusal is the answer.
+    private func viaWeb(_ port: UInt16, headers: [String: String], path: String = "/v1/battery", expectOpen: Bool = true) -> Int? {
         offMain {
             var addr = sockaddr_in()
             addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
             addr.sin_family = sa_family_t(AF_INET)
             addr.sin_port = port.bigEndian
             addr.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
-            let s = socket(AF_INET, SOCK_STREAM, 0)
+            var s = socket(AF_INET, SOCK_STREAM, 0)
             defer { close(s) }
-            let rc = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
-            guard rc == 0 else { return -1 }
+            var connected = false
+            for _ in 0..<(expectOpen ? 5 : 1) {
+                let rc = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+                if rc == 0 { connected = true; break }
+                close(s)
+                Thread.sleep(forTimeInterval: 0.1)
+                s = socket(AF_INET, SOCK_STREAM, 0)
+            }
+            guard connected else { return -1 }
             FanSocketIO.configure(s, timeout: 5)
             return (try? LocalAPIClient.exchange(fd: s, method: "GET", path: path, headers: headers, body: nil, timeout: 5).get())?.status
         }
@@ -149,7 +158,7 @@ final class LocalAPIRuntimeTests: XCTestCase {
 
         settings.localAPIWebEnabled = false
         XCTAssertEqual(r.webStatus, .off)
-        XCTAssertEqual(viaWeb(UInt16(port), headers: ["Host": host, "Authorization": "Bearer " + key]), -1, "the port is closed")
+        XCTAssertEqual(viaWeb(UInt16(port), headers: ["Host": host, "Authorization": "Bearer " + key], expectOpen: false), -1, "the port is closed")
     }
 
     func testANewKeyStopsTheOldOneAtOnce() throws {

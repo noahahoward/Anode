@@ -75,7 +75,7 @@ final class LocalAPICLITests: XCTestCase {
     func testExitStatusAndWhereTheWordsGo() {
         let ok = LocalAPICLI.outcome(for: .success(.init(status: 200, body: Data(#"{"b":2,"a":1}"#.utf8))))
         XCTAssertEqual(ok.exitCode, 0)
-        XCTAssertTrue(ok.out?.contains("\"a\" : 1") == true)
+        XCTAssertTrue(ok.out?.contains("\"a\": 1") == true)
         XCTAssertNil(ok.err)
 
         let refused = LocalAPICLI.outcome(for: .success(.init(status: 403, body: Data(#"{"error":{"code":"changes_off","message":"Turn it on."}}"#.utf8))))
@@ -89,6 +89,27 @@ final class LocalAPICLITests: XCTestCase {
 
         XCTAssertEqual(LocalAPICLI.outcome(for: .failure(.timedOut)).exitCode, 1)
         XCTAssertEqual(LocalAPICLI.outcome(for: .success(.init(status: 500, body: Data()))).err, "Anode answered 500.")
+    }
+
+    /// The long tail (78.599999999999994) came back when the reply was parsed and written again.
+    func testThePrintedReplyKeepsTheNumbersAsTheServerWroteThem() throws {
+        let body = #"{"a":78.6,"b":[],"c":{},"d":[1,2.5],"e":{"x":"he said \"hi\", ok: {[","y":null},"f":6.1}"#
+        let out = try XCTUnwrap(LocalAPICLI.outcome(for: .success(.init(status: 200, body: Data(body.utf8)))).out)
+        XCTAssertTrue(out.contains("\"a\": 78.6"), out)
+        XCTAssertTrue(out.contains("\"f\": 6.1"), out)
+        XCTAssertTrue(out.contains("\"b\": []"), out)
+        XCTAssertTrue(out.contains("\"c\": {}"), out)
+        XCTAssertTrue(out.contains(#""x": "he said \"hi\", ok: {[""#), out)
+        XCTAssertTrue(out.contains("\n"), "laid out on several lines")
+        // The same document: re-indenting changes nothing but white space.
+        let a = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? NSDictionary
+        let b = try JSONSerialization.jsonObject(with: Data(out.utf8)) as? NSDictionary
+        XCTAssertEqual(a, b)
+        XCTAssertEqual(out.filter { !$0.isWhitespace }, body.filter { !$0.isWhitespace }.replacingOccurrences(of: ":", with: ":"))
+    }
+
+    func testIndentingTwoLevelsDeep() {
+        XCTAssertEqual(LocalAPICLI.indented(#"{"a":{"b":[1,2]}}"#), "{\n  \"a\": {\n    \"b\": [\n      1,\n      2\n    ]\n  }\n}")
     }
 
     // ── Nothing the router accepts is out of reach ──────────────────────────

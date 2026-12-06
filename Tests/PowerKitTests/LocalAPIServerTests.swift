@@ -49,8 +49,17 @@ final class LocalAPIServerTests: XCTestCase {
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian
         addr.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
-        let s = socket(AF_INET, SOCK_STREAM, 0)
-        _ = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        // A connection to the loopback address can be refused for a moment on a busy Mac; the listener is there, so try again.
+        var s = socket(AF_INET, SOCK_STREAM, 0)
+        for attempt in 0..<5 {
+            let rc = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+            if rc == 0 { break }
+            let why = String(cString: strerror(errno))
+            if attempt == 4 { XCTFail("could not connect to 127.0.0.1:\(port): \(why)") }
+            close(s)
+            Thread.sleep(forTimeInterval: 0.1)
+            s = socket(AF_INET, SOCK_STREAM, 0)
+        }
         FanSocketIO.configure(s, timeout: 5)
         return s
     }

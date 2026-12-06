@@ -7,6 +7,9 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.33.2 — 2026-12-06
+- The `anode` command, and Claude's tools, now also print numbers as 78.6 instead of 78.599999999999994. 1.33.1 fixed that only in what other programs receive directly.
+
 ## 1.33.1 — 2026-12-06
 - The numbers Anode gives to programs and to Claude are now written the way you would write them: 78.6 instead of 78.599999999999994.
 
