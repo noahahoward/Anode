@@ -7,6 +7,9 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.33.1 — 2026-12-06
+- The numbers Anode gives to programs and to Claude are now written the way you would write them: 78.6 instead of 78.599999999999994.
+
 ## 1.33.0 — 2026-12-05
 - Programs on your Mac, and Claude, can now ask Anode for its readings and change a few things. Settings → Beta Features → Programs & Claude has the switches. Anode answers through a private file only you can open, with an `anode` command (it can be added to your Terminal from that section) and a Claude connector (`anode mcp`). Nothing leaves your Mac and nothing asks for a password.
 - What they can read: the battery and the time left, the charger's watts, CPU, GPU, memory, temperatures, fans, SSD wear, which apps use the most power, and the settings you have changed. What they can change, only after you tick "Let other programs change charge and Keep Awake settings" (off until you do): the charge limit, Charge to Full, Soft Drain, Ready By and Never Sleep. Always Stay Awake, fan control and Hard Drain cannot be reached this way.

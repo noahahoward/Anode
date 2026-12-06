@@ -86,6 +86,23 @@ final class LocalAPIHTTPTests: XCTestCase {
         XCTAssertEqual(res.status, 403)
     }
 
+    /// What a developer reads: 78.6, not 78.599999999999994. And still the same number to a program that parses it.
+    func testNumbersAreWrittenInTheirShortestForm() throws {
+        let body = LocalAPIResponse.json(["a": 78.6, "b": 6.1, "c": 0.67, "d": 100.0, "e": 12, "f": 0.00001, "g": 1_234_567.891, "h": true]).body
+        let text = try XCTUnwrap(String(data: body, encoding: .utf8))
+        XCTAssertTrue(text.contains("\"a\":78.6"), text)
+        XCTAssertTrue(text.contains("\"b\":6.1"), text)
+        XCTAssertTrue(text.contains("\"c\":0.67"), text)
+        XCTAssertTrue(text.contains("\"e\":12"), text)
+        XCTAssertTrue(text.contains("\"h\":true"), text)
+        let back = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(back["a"] as? Double, 78.6)
+        XCTAssertEqual(back["d"] as? Double, 100)
+        XCTAssertEqual(try XCTUnwrap(back["f"] as? Double), 0.00001, accuracy: 1e-12)
+        XCTAssertEqual(back["g"] as? Double, 1_234_567.891)
+        XCTAssertEqual(back["h"] as? Bool, true)
+    }
+
     func testJSONNeverRaisesOnNotANumber() throws {
         let res = LocalAPIResponse.json(["nan": Double.nan, "inf": Double.infinity, "nested": ["x": Float.nan, "ok": 2.5],
                                          "list": [1.0, Double.nan], "nil": Optional<Int>.none as Any, "yes": true])

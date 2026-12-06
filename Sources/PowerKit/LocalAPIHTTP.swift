@@ -203,12 +203,19 @@ public enum LocalAPIJSON {
         if let n = value as? NSNumber {
             // Booleans are NSNumbers too, and are never floats here.
             if CFGetTypeID(n) == CFBooleanGetTypeID() { return n }
-            return CFNumberIsFloatType(n) && !n.doubleValue.isFinite ? NSNull() : n
+            guard CFNumberIsFloatType(n) else { return n }
+            return n.doubleValue.isFinite ? shortest(n.doubleValue) : NSNull()
         }
-        if let d = value as? Double { return d.isFinite ? d : NSNull() }
-        if let f = value as? Float { return f.isFinite ? f : NSNull() }
+        if let d = value as? Double { return d.isFinite ? shortest(d) : NSNull() }
+        if let f = value as? Float { return f.isFinite ? shortest(Double(f)) : NSNull() }
         if let date = value as? Date { return ISO8601DateFormatter().string(from: date) }
         return value
+    }
+
+    /// A number written the way a person would: 78.6, not 78.599999999999994. `JSONSerialization` writes a Double with seventeen
+    /// digits, so it goes through a decimal made from the shortest text that reads back as the same Double.
+    private static func shortest(_ d: Double) -> Any {
+        Decimal(string: "\(d)").map { NSDecimalNumber(decimal: $0) } ?? d
     }
 
     /// The bytes of `object` as JSON, keys sorted so a reply reads the same each time. An object JSON cannot hold gives an
