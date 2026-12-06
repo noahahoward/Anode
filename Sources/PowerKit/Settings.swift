@@ -127,6 +127,10 @@ public final class Settings {
         public static let memoryWatchIgnoredApps = "memoryWatchIgnoredApps"
         /// Memory Watch: also warn when the whole Mac is running low on memory (not only when one app leaks).
         public static let memoryWatchPressureWarning = "memoryWatchPressureWarning"
+        /// The local API (Beta Features, "Programs & Claude"): whether other programs may change charge and Keep Awake
+        /// settings, and whether the web address for developers is on. Reading needs neither.
+        public static let localAPIChangesAllowed = "localAPIChangesAllowed"
+        public static let localAPIWebEnabled = "localAPIWebEnabled"
         /// Wildcard — an observer registered on this key fires for every change.
         public static let any = "*"
     }
@@ -305,6 +309,9 @@ public final class Settings {
         static let memoryWatchEnabled = false
         /// OFF: one more system read per tick while Memory Watch is on, so the person turns it on.
         static let memoryWatchPressureWarning = false
+        /// Both OFF: a program changing the charge limit, or a port opened, is for the owner to ask for.
+        static let localAPIChangesAllowed = false
+        static let localAPIWebEnabled = false
         /// Matches what the status item shows today: smoothed drain + runtime.
         // Must be real, currently-registered metric IDs. Stale ones are invisible
         // in the picker and get preserved forever as "unknown" bindings.
@@ -438,6 +445,8 @@ public final class Settings {
         var memoryWatchEnabled: Bool
         var memoryWatchIgnoredApps: [String]
         var memoryWatchPressureWarning: Bool
+        var localAPIChangesAllowed: Bool
+        var localAPIWebEnabled: Bool
     }
     private var snapshot: Values
     private var defaultsObserver: NSObjectProtocol?
@@ -1366,6 +1375,18 @@ public final class Settings {
         set { writeBool(Key.memoryWatchPressureWarning, \.memoryWatchPressureWarning, newValue, Default.memoryWatchPressureWarning) }
     }
 
+    /// Other programs may change charge and Keep Awake settings through the local API.
+    public var localAPIChangesAllowed: Bool {
+        get { Settings.readBool(defaults, Key.localAPIChangesAllowed, Default.localAPIChangesAllowed) }
+        set { writeBool(Key.localAPIChangesAllowed, \.localAPIChangesAllowed, newValue, Default.localAPIChangesAllowed) }
+    }
+
+    /// The local API's web address (127.0.0.1) is open.
+    public var localAPIWebEnabled: Bool {
+        get { Settings.readBool(defaults, Key.localAPIWebEnabled, Default.localAPIWebEnabled) }
+        set { writeBool(Key.localAPIWebEnabled, \.localAPIWebEnabled, newValue, Default.localAPIWebEnabled) }
+    }
+
     private static func readAlwaysKeep(_ d: UserDefaults) -> [String] {
         guard let text = d.string(forKey: storageKey(Key.ultraLowPowerAlwaysKeep)),
               let data = text.data(using: .utf8),
@@ -1645,11 +1666,24 @@ public final class Settings {
         if old.memoryWatchEnabled != now.memoryWatchEnabled { notify(Key.memoryWatchEnabled) }
         if old.memoryWatchIgnoredApps != now.memoryWatchIgnoredApps { notify(Key.memoryWatchIgnoredApps) }
         if old.memoryWatchPressureWarning != now.memoryWatchPressureWarning { notify(Key.memoryWatchPressureWarning) }
+        if old.localAPIChangesAllowed != now.localAPIChangesAllowed { notify(Key.localAPIChangesAllowed) }
+        if old.localAPIWebEnabled != now.localAPIWebEnabled { notify(Key.localAPIWebEnabled) }
     }
 
     // ── Plumbing ────────────────────────────────────────────────────────────
 
     private static func storageKey(_ key: String) -> String { "anode." + key }
+
+    /// Every setting stored in the suite, by its logical name (the `anode.` prefix removed): what has been set, not the
+    /// defaults of what has not. For the local API's read-only settings list.
+    public func storedValues() -> [String: Any] {
+        let prefix = Settings.storageKey("")
+        var out: [String: Any] = [:]
+        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(prefix) {
+            out[String(key.dropFirst(prefix.count))] = value
+        }
+        return out
+    }
 
     // ── What an update keeps ────────────────────────────────────────────────
 
@@ -1893,7 +1927,9 @@ public final class Settings {
                clipboardHistoryIgnoredApps: readIDList(d, Key.clipboardHistoryIgnoredApps),
                memoryWatchEnabled: readBool(d, Key.memoryWatchEnabled, Default.memoryWatchEnabled),
                memoryWatchIgnoredApps: readIDList(d, Key.memoryWatchIgnoredApps),
-               memoryWatchPressureWarning: readBool(d, Key.memoryWatchPressureWarning, Default.memoryWatchPressureWarning))
+               memoryWatchPressureWarning: readBool(d, Key.memoryWatchPressureWarning, Default.memoryWatchPressureWarning),
+               localAPIChangesAllowed: readBool(d, Key.localAPIChangesAllowed, Default.localAPIChangesAllowed),
+               localAPIWebEnabled: readBool(d, Key.localAPIWebEnabled, Default.localAPIWebEnabled))
     }
 }
 

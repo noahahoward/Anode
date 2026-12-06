@@ -232,6 +232,9 @@ public struct MetricValue {
     /// a fan against its own maximum rather than a guessed one. Renderers use it
     /// in place of `WidgetRenderer.normalizedFraction` for colour.
     public var severity: Double? = nil
+    /// The reading is a word and no number ("Charging", "Holding", "Full", "On AC"): `value` is 0 only so a graph of it is flat,
+    /// and nothing that reports numbers may report it.
+    public var isWord: Bool = false
 
     public init(value: Double, text: String, isEstimate: Bool, label: String? = nil) {
         self.label = label
@@ -265,7 +268,9 @@ public struct MetricValue {
     /// A reading that is a word and no number: what the battery is doing, for a widget whose rate has nothing to say there.
     /// Its value is 0, as the Drain widget's is on the charger, so a graph of it is a flat line and not a gap.
     public static func status(_ word: String) -> MetricValue {
-        MetricValue(value: 0, text: word, isEstimate: false)
+        var v = MetricValue(value: 0, text: word, isEstimate: false)
+        v.isWord = true
+        return v
     }
 
     /// What the "Now" widget shows when the battery is not draining: "Charging" while it fills; "Full" at the top;
@@ -453,7 +458,34 @@ public final class MetricRegistry {
     public func update(with snapshot: PowerMonitor.Snapshot) {
         lock.lock()
         self.snapshot = snapshot
+        snapshotAt = Date()
+        // The last FULL one is kept apart: a light tick has no per-app rows, and the local API's app list must not go
+        // blank because a light tick came after the full one.
+        if snapshot.isFullSample { fullSnapshot = snapshot; fullSnapshotAt = snapshotAt }
         lock.unlock()
+    }
+
+    private var snapshotAt: Date?
+    private var systemAt: Date?
+    private var fullSnapshot: PowerMonitor.Snapshot?
+    private var fullSnapshotAt: Date?
+
+    /// Seconds since the power snapshot was last pushed; nil if never. For the local API, which says how old a reading is.
+    public func latestSnapshotAge(now: Date = Date()) -> TimeInterval? { lockedAge(snapshotAt, now) }
+    /// Seconds since the utilisation readings were last pushed.
+    public func latestSystemAge(now: Date = Date()) -> TimeInterval? { lockedAge(systemAt, now) }
+    /// The last snapshot that carried the per-process sweep, and how old it is.
+    public func latestFullSnapshot(now: Date = Date()) -> (snapshot: PowerMonitor.Snapshot, age: TimeInterval)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let s = fullSnapshot, let at = fullSnapshotAt else { return nil }
+        return (s, max(0, now.timeIntervalSince(at)))
+    }
+
+    private func lockedAge(_ at: Date?, _ now: Date) -> TimeInterval? {
+        lock.lock()
+        defer { lock.unlock() }
+        return at.map { max(0, now.timeIntervalSince($0)) }
     }
 
     /// Push the latest utilisation readings. Kept separate from the power snapshot
@@ -462,6 +494,7 @@ public final class MetricRegistry {
     public func update(system: SystemMetrics.Snapshot) {
         lock.lock()
         self.system = system
+        systemAt = Date()
         lock.unlock()
     }
 

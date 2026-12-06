@@ -70,6 +70,7 @@ final class KeepAwakeController: NSObject {
         super.init()
         // Read before anything below rewrites it: what was running when the app last quit (or died), still to run.
         let saved = Self.readSaved(defaults)
+        let savedByAPI = (defaults.dictionary(forKey: Self.savedKey)?["origin"] as? String) == "api"
         let handoff = defaults.string(forKey: Self.handoffKey).flatMap(KeepAwakeMode.init(rawValue:))
         defaults.removeObject(forKey: Self.handoffKey)
         // `nil` for the end of a saved session means it had none; a hand-over from a rebuild has no end of its own either way.
@@ -87,7 +88,7 @@ final class KeepAwakeController: NSObject {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.tick() }
         applyEnabled()
-        if let (mode, endsAt, wasSaved) = carryOn, settings.keepAwakeEnabled { resume(mode, endsAt: endsAt, savedIndefinite: wasSaved && endsAt == nil) }
+        if let (mode, endsAt, wasSaved) = carryOn, settings.keepAwakeEnabled { resume(mode, endsAt: endsAt, savedIndefinite: (wasSaved || savedByAPI) && endsAt == nil, fromAPI: savedByAPI) }
     }
 
     /// What was running when the app last went away, unless its time ran out while it was gone.
@@ -103,17 +104,23 @@ final class KeepAwakeController: NSObject {
     private func saveState() {
         guard !quitting else { return }
         if let s = core.session {
-            defaults.set(["mode": s.mode.rawValue, "endsAt": s.endsAt?.timeIntervalSince1970 ?? 0], forKey: Self.savedKey)
+            var saved: [String: Any] = ["mode": s.mode.rawValue, "endsAt": s.endsAt?.timeIntervalSince1970 ?? 0]
+            if sessionStartedByAPI { saved["origin"] = "api" }
+            defaults.set(saved, forKey: Self.savedKey)
         } else {
+            sessionStartedByAPI = false
             defaults.removeObject(forKey: Self.savedKey)
         }
     }
 
     private var quitting = false
+    /// The running session was started through the local API. It is saved with the session, so a relaunch carries on without
+    /// writing the mode the person last chose for the icon's own button (`mode`), which a program never sets.
+    private var sessionStartedByAPI = false
 
     /// Carry on a mode the previous run had going: after a rebuild (see `handoffKey`) or any other relaunch (see `savedKey`).
-    private func resume(_ mode: KeepAwakeMode, endsAt: Date?, savedIndefinite: Bool) {
-        self.mode = mode
+    private func resume(_ mode: KeepAwakeMode, endsAt: Date?, savedIndefinite: Bool, fromAPI: Bool = false) {
+        if fromAPI { sessionStartedByAPI = true } else { self.mode = mode }
         do {
             try core.start(mode, for: endsAt.map { $0.timeIntervalSinceNow } ?? (savedIndefinite ? nil : duration.seconds))
             log("resumed \(mode.rawValue) after a relaunch")
@@ -258,6 +265,7 @@ final class KeepAwakeController: NSObject {
 
     /// Start `mode` for the remembered duration. Always Stay Awake without its permission explains and offers to set it up.
     func begin(_ mode: KeepAwakeMode, onDeclined: (() -> Void)? = nil) {
+        sessionStartedByAPI = false
         self.mode = mode
         do {
             try core.start(mode, for: duration.seconds)
@@ -469,5 +477,61 @@ final class KeepAwakeController: NSObject {
         a.informativeText = text
         NSApp.activate(ignoringOtherApps: true)
         a.runModal()
+    }
+}
+
+
+// ── The local API's view of Keep Awake ──────────────────────────────────────
+
+extension KeepAwakeController: KeepAwakeAPIControlling {
+
+    /// An earlier Always Stay Awake left the Mac's sleep setting to be put back, which takes administrator rights the API never uses.
+    private static let restoreFirst = LocalAPIOutcome.refused(
+        code: "always_awake_running",
+        message: "Anode still has to put the Mac's sleep setting back from an earlier Always Stay Awake. Turn Keep Awake off and on in Anode first.")
+
+    var apiState: KeepAwakeAPIState {
+        KeepAwakeAPIState(enabledInSettings: settings.keepAwakeEnabled,
+                          mode: core.session.map { $0.mode == .alwaysAwake ? "always-awake" : "never-sleep" },
+                          endsAt: core.session?.endsAt, startedByProgram: core.isActive && sessionStartedByAPI)
+    }
+
+    /// Never Sleep only: assertions, no root and no prompt. Not through `begin`, which writes the mode and duration kept for
+    /// the icon's own button and can put up the permission box for Always Stay Awake. An Always Stay Awake session the person
+    /// started is left exactly as it is.
+    func apiStartNeverSleep(minutes: Int?) -> LocalAPIOutcome {
+        guard settings.keepAwakeEnabled else {
+            return .refused(code: "keep_awake_off", message: "Keep Awake is off. Tick it in Anode's Beta Features first.")
+        }
+        if core.session?.mode == .alwaysAwake {
+            return .refused(code: "always_awake_running",
+                            message: "Always Stay Awake is running. It is not started or changed through the API; turn it off in Anode first.")
+        }
+        if core.hasSleepSettingToRestore { return Self.restoreFirst }
+        // Already on until it is turned off, and asked for the same: nothing to do.
+        if core.session?.mode == .neverSleep, minutes == nil, core.session?.endsAt == nil { return .done }
+        let wasByAPI = sessionStartedByAPI
+        sessionStartedByAPI = true
+        do {
+            try core.start(.neverSleep, for: minutes.map { TimeInterval($0 * 60) })
+            log("api: started never-sleep for \(minutes.map { "\($0) min" } ?? "until it is turned off")")
+            return .done
+        } catch {
+            sessionStartedByAPI = wasByAPI
+            log("api: never-sleep failed: \(error)")
+            return .refused(code: "keep_awake_failed", message: "macOS refused the request, so nothing was changed.")
+        }
+    }
+
+    func apiStop() -> LocalAPIOutcome {
+        guard core.isActive else { return .done }
+        if core.hasSleepSettingToRestore { return Self.restoreFirst }
+        if core.session?.mode == .alwaysAwake {
+            return .refused(code: "always_awake_running",
+                            message: "Always Stay Awake is running. It is not ended through the API; turn it off in Anode.")
+        }
+        core.stop()
+        log("api: stopped")
+        return .done
     }
 }

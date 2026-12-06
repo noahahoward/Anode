@@ -144,6 +144,10 @@ CANDIDATES=(
   "$SUPPORT/update.command"
   "$SUPPORT/start-fan-helper.command"
   "$SUPPORT/uninstall.command"
+  # The local API's socket and the key for its web address (Programs & Claude in Beta Features): not data, and a key is not
+  # something to leave behind. Kept in step with Uninstall.plan's scripts.
+  "$SUPPORT/api.sock"
+  "$SUPPORT/api-key"
   # What macOS keeps for the bundle identifier. Not data, so it always goes.
   # Kept in step with Uninstall.systemFileLocations.
   "$HOME/Library/Caches/dev.anode.app"
@@ -189,6 +193,17 @@ FOUND=()
 for path in "${CANDIDATES[@]}"; do
   [ -e "$path" ] && FOUND+=("$path")
 done
+
+# The `anode` command's link (Programs & Claude in Beta Features), when it points into an app being uninstalled. A link to
+# another install's command, and a file of someone's own, are not ours and stay. Kept in step with
+# LocalAPICommandLink.removeIfPointsInto and Uninstall.plan's commandLink.
+COMMAND_LINK="$HOME/.local/bin/anode"
+if [ -L "$COMMAND_LINK" ]; then
+  LINK_TARGET="$(readlink "$COMMAND_LINK")"
+  for bundle in "${APP_COPIES[@]}"; do
+    case "$LINK_TARGET" in "$bundle"/*) FOUND+=("$COMMAND_LINK"); break ;; esac
+  done
+fi
 
 # Crash records of Anode's names (see CRASH_NAMES), with --data. macOS keeps a plist for each in Application Support, and
 # a report for each in DiagnosticReports and, once it has aged, DiagnosticReports/Retired.

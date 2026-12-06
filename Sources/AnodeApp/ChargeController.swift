@@ -3606,3 +3606,85 @@ final class ChargeLimitInForce: @unchecked Sendable {
         lock.unlock()
     }
 }
+
+
+// ── The local API's view of Charge Control ──────────────────────────────────
+
+extension ChargeController: ChargeAPIControlling {
+
+    /// The status in words, as the Beta Features section would say it.
+    private static func apiWords(_ status: ChargeStatus) -> String {
+        switch status {
+        case .off: return "off"
+        case .active: return "holding"
+        case .unavailable(let t), .needsHelper(let t), .refused(let t), .warning(let t), .waiting(let t): return t
+        }
+    }
+
+    var apiState: ChargeAPIState {
+        let d = lastDecision
+        return ChargeAPIState(
+            running: running,
+            statusText: Self.apiWords(status),
+            limitAsSet: Self.scheduledLimit(settings),
+            limitInForce: running ? d?.osLimit : nil,
+            reason: running ? d.map { Self.logWords($0.reason) } : nil,
+            fullChargeRequested: isFullChargeRequested,
+            softDrainRequested: isDrainRequested,
+            hardDrainRunning: isHardDrainRequested,
+            readyByEnabled: settings.chargeReadyByEnabled,
+            readyByMinutesAfterMidnight: settings.chargeReadyByMinutes,
+            weekScheduleOn: settings.chargeScheduleEnabled,
+            helperAvailable: helper.available,
+            batteryPercent: batteryPercent,
+            cablePresent: isCablePresent)
+    }
+
+    /// The limit goes where the Battery menu puts it (`setScheduledLimit`: the day's own when the week is on and that day
+    /// has one). One macOS takes by itself (80, 85, 90, 95, 100) needs nothing; any other needs the helper, and without
+    /// it the call is refused rather than written and left to be held at a different value.
+    func apiSetLimit(_ percent: Int) -> LocalAPIOutcome {
+        guard running else { return LocalAPIRefusal.chargeOff() }
+        if !NativeChargeLimit.isClientSettable(percent) && !helper.available {
+            return .refused(code: "needs_helper", message: helper.outdated ? Self.helperOutdatedText : Self.limitNeedsHelperText)
+        }
+        Self.setScheduledLimit(percent, settings: settings)
+        return .done
+    }
+
+    func apiSetFullCharge(_ on: Bool) -> LocalAPIOutcome {
+        guard running else { return LocalAPIRefusal.chargeOff() }
+        if on == isFullChargeRequested { return .done }
+        if on && !isCablePresent {
+            return .refused(code: "no_charger", message: "Charge to Full needs the charger connected.")
+        }
+        pressFullCharge()
+        return .done
+    }
+
+    func apiSetSoftDrain(_ on: Bool) -> LocalAPIOutcome {
+        guard running else { return LocalAPIRefusal.chargeOff() }
+        if on == isDrainRequested { return .done }
+        if on && !helper.available {
+            return .refused(code: "needs_helper", message: helper.outdated ? Self.helperOutdatedText : Self.drainNeedsHelperText)
+        }
+        pressDrain()
+        return .done
+    }
+
+    /// Ready By on or off, and its time. Not while the weekly schedule is on: each day then has its own, and which one a
+    /// call means is for the person to say in Anode.
+    func apiSetReadyBy(on: Bool, minutesAfterMidnight: Int?) -> LocalAPIOutcome {
+        guard running else { return LocalAPIRefusal.chargeOff() }
+        if settings.chargeScheduleEnabled {
+            return .refused(code: "week_on", message: "The weekly schedule is on, and each day has its own Ready By. Change it in Anode.")
+        }
+        if on && !helper.speaksReadyBy {
+            return .refused(code: "needs_helper", message: helper.available ? Self.readyByNeedsNewerHelperText
+                                                                              : (helper.outdated ? Self.helperOutdatedText : Self.readyByNeedsHelperText))
+        }
+        if let minutes = minutesAfterMidnight { settings.chargeReadyByMinutes = minutes }
+        settings.chargeReadyByEnabled = on
+        return .done
+    }
+}

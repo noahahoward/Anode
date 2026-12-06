@@ -694,6 +694,9 @@ echo precious > "$H/keep-me.txt"; mkdir -p "$H/Documents"; echo precious > "$H/D
 mkdir -p "$T/cache/dev.anode.app" "$T/cache/other.app"   # the test's own per-user cache folder (see getconf stub)
 run_anode "$H" "$ROOT/make-signing-identity.sh" >/dev/null 2>&1   # a real keychain to remove
 check "(the keychain exists before)"                        present "$H/Library/Keychains/anode-signing.keychain-db"
+mkdir -p "$H/.local/bin" "$H/Library/Application Support/Anode"
+ln -s "$H/Applications/Anode.app/Contents/MacOS/anode" "$H/.local/bin/anode"   # the anode command's link, into this app
+echo key > "$H/Library/Application Support/Anode/api-key"
 run_uninstall "$H"
 check "the app is gone"                                     absent "$H/Applications/Anode.app"
 check "the source is gone"                                  absent "$H/.anode/source"
@@ -704,6 +707,27 @@ check "Anode's cache folder is gone"                        absent "$T/cache/dev
 check "another app's cache folder is NOT touched"           present "$T/cache/other.app"
 check "the user's own files are NOT touched"                [ -f "$H/keep-me.txt" ] && [ -f "$H/Documents/keep-me-too.txt" ]
 check "says it removed Anode"                               has "Anode has been removed"
+check "the anode command's link into the app is gone"       [ ! -L "$H/.local/bin/anode" ]
+check "the web address's key is gone"                       absent "$H/Library/Application Support/Anode/api-key"
+
+echo "5b. The anode command's link is only ever removed when it is this app's"
+run_uninstall_root() { OUT="$(run_anode "$1" "$ROOT/uninstall.sh" --yes 2>&1 || true)"; }
+stub_link_home() {  # stub_link_home N: a home with an app, and what the caller puts at ~/.local/bin/anode
+  local h; h="$(new_home "$1")"
+  mkdir -p "$h/Applications/Anode.app/Contents/MacOS" "$h/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' > "$h/Applications/Anode.app/Contents/MacOS/AnodeApp"; chmod +x "$h/Applications/Anode.app/Contents/MacOS/AnodeApp"
+  echo "$h"
+}
+H="$(stub_link_home 40)"; ln -s "/somewhere/else/Anode.app/Contents/MacOS/anode" "$H/.local/bin/anode"
+run_uninstall_root "$H"
+check "a link into another install is NOT removed"          [ "$(readlink "$H/.local/bin/anode")" = "/somewhere/else/Anode.app/Contents/MacOS/anode" ]
+check "(the app is removed)"                                absent "$H/Applications/Anode.app"
+H="$(stub_link_home 41)"; echo mine > "$H/.local/bin/anode"
+run_uninstall_root "$H"
+check "a file of the user's own there is NOT removed"       [ "$(cat "$H/.local/bin/anode")" = "mine" ]
+H="$(stub_link_home 42)"; ln -s "$H/Applications/Anode.app" "$H/.local/bin/anode"
+run_uninstall_root "$H"
+check "a link to a bundle's folder (not its command) is not mistaken for the command's" [ -L "$H/.local/bin/anode" ]
 
 echo "6. Uninstalling a clone with work in it, and one an earlier version made"
 H="$(new_home 6)"

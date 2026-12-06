@@ -136,6 +136,12 @@ construction. Two independent estimates of the floor agree: 2.34 W by regression
 across load, 2.25 W from the brightness-sweep intercept.
 
 
+## For scripts and Claude
+
+Anode answers programs on the same Mac: its readings (battery and time left, charger watts, CPU, GPU, memory, which apps use the
+most power) and a short list of changes (charge limit, Charge to Full, Ready By, Keep Awake), through a private socket, an
+`anode` command and a Claude (MCP) server, and, if you turn it on, a web address on 127.0.0.1. See [docs/API.md](docs/API.md).
+
 ## Build
 
 ```

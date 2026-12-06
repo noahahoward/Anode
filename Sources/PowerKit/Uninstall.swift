@@ -18,8 +18,12 @@ public enum Uninstall {
         /// Login agents, including labels from before the app was renamed — an
         /// agent left behind still launches something at login.
         public var loginAgents: [String] = []
-        /// Scripts this app wrote into Application Support.
+        /// Scripts this app wrote into Application Support, and the local API's socket and the key for its web address (files,
+        /// not data: a key is not something to leave behind).
         public var scripts: [String] = []
+        /// `~/.local/bin/anode`, when it is a link into the bundle being removed (`LocalAPICommandLink`). A link to another
+        /// install's command, or a file of someone's own, is never listed.
+        public var commandLink: String?
         /// What macOS itself keeps for this bundle identifier — caches, the
         /// saved window state, WebKit and network storage. Not data: nothing in
         /// it is the user's, so it goes whatever they decide about history.
@@ -47,7 +51,7 @@ public enum Uninstall {
         public var keepAwakeRule: String?
 
         public var isEmpty: Bool {
-            appBundle == nil && loginAgents.isEmpty && scripts.isEmpty && systemFiles.isEmpty
+            appBundle == nil && loginAgents.isEmpty && scripts.isEmpty && commandLink == nil && systemFiles.isEmpty
                 && data.isEmpty && defaultsDomains.isEmpty && installedCheckout == nil
                 && helperFiles.isEmpty && keepAwakeRule == nil && crashRecords.isEmpty && testSettings.isEmpty
         }
@@ -173,7 +177,8 @@ public enum Uninstall {
                             cacheDirectory: String = userDirectory(_CS_DARWIN_USER_CACHE_DIR),
                             tempDirectory: String = userDirectory(_CS_DARWIN_USER_TEMP_DIR),
                             exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
-                            listDirectory: (String) -> [String] = Uninstall.directoryContents)
+                            listDirectory: (String) -> [String] = Uninstall.directoryContents,
+                            linkTarget: (String) -> String? = { try? FileManager.default.destinationOfSymbolicLink(atPath: $0) })
     -> Plan {
         var plan = Plan()
         plan.appBundle = bundleLocations(home: home).first(where: exists)
@@ -187,8 +192,12 @@ public enum Uninstall {
         // The two scripts this app writes for Terminal to run. They go whatever
         // the user decides about data, because they are not data.
         plan.scripts = ["\(support)/update.command", "\(support)/start-fan-helper.command",
-                        "\(support)/uninstall.command"]
+                        "\(support)/uninstall.command", "\(support)/api.sock", "\(support)/api-key"]
             .filter(exists)
+        if let bundle = plan.appBundle {
+            let link = LocalAPICommandLink.linkPath(home: home)
+            if let target = linkTarget(link), target.hasPrefix(bundle + "/") { plan.commandLink = link }
+        }
 
         plan.systemFiles = systemFileLocations(home: home).filter(exists)
         if !cacheDirectory.isEmpty {
@@ -268,6 +277,7 @@ public enum Uninstall {
         if let app = plan.appBundle { lines.append("• \(app)") }
         for a in plan.loginAgents { lines.append("• \(a)") }
         for s in plan.scripts { lines.append("• \(s)") }
+        if let link = plan.commandLink { lines.append("• \(link)") }
         for f in plan.systemFiles { lines.append("• \(f)") }
         for d in plan.data { lines.append("• \(d)") }
         for d in plan.defaultsDomains { lines.append("• settings: \(d)") }

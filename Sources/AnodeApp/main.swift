@@ -161,6 +161,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     /// let a late tick queue up and run immediately behind the slow one; the gate
     /// drops it instead, because a tick that could not run did not happen.
     let sampleGate = SamplingGate()
+    /// The local API's listeners; nil until launch has made the controllers it answers from.
+    var localAPI: LocalAPIRuntime?
+    /// The local API's asks for the next tick: what to read beyond its own needs, and whether to sweep the processes. Main
+    /// thread. Set by `sampleForAPI`, taken by `refresh()`, and given back if the tick was turned away.
+    private var apiNeeds: SystemMetrics.Needs = []
+    private var apiWantsFull = false
+    private var apiWantsAttribution = false
+    /// How many times in a row the next tick was asked for again because the last was still running.
+    private var apiRetries = 0
+    /// Callers waiting for a tick that was started after they asked.
+    private var apiWaiters: [(requestedAt: Date, done: () -> Void)] = []
 
     /// In-memory graph history. The store owns durable history; this is just the
     /// last hour at tick resolution for drawing.
@@ -374,6 +385,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
                                          limitInForce: chargeLimitInForce, liftedAtLaunch: chargeLiftedAtLaunch,
                                          watchdog: LiveChargeWatchdog(), hardDrain: LiveHardDrain())
         ChargeController.current = chargeControl
+        // The local API: programs on this Mac read Anode's readings and change a short list. The socket always, the web address
+        // when the person has turned it on, neither in the ./test.sh --full copy.
+        let apiBackend = LiveLocalAPIBackend(
+            charge: { ChargeController.current }, keepAwake: { KeepAwakeController.current },
+            registry: .shared, settings: .shared,
+            sampleNow: { [weak self] attribution, done in
+                guard let self else { return done() }
+                // Every sample taken for the API reads everything (a reading that holds only some of it would be handed to
+                // the next caller as fresh), and names system processes only for the app list.
+                self.sampleForAPI(needs: .all, full: true, attribution: attribution, completion: done)
+            },
+            anodeVersion: BuildInfo(info: Bundle.main.infoDictionary).version,
+            log: { FeatureLog.append("api.log", $0) })
+        if let support = AnodeFiles.applicationSupport?.appendingPathComponent("Anode").path {
+            localAPI = LocalAPIRuntime(backend: apiBackend, settings: .shared, support: support,
+                                       log: { FeatureLog.append("api.log", $0) })
+            LocalAPIRuntime.current = localAPI
+            localAPI?.start()
+        }
         keyboardCleaner = KeyboardCleaner(tap: CleanerInputTap(), windows: CleanerWindows())
         KeyboardCleaner.current = keyboardCleaner
         gameMode = GameModeController(presenter: GameHUDWindow(), observer: WorkspaceActivationObserver(),
@@ -1100,7 +1130,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         // decides which subsystems this tick pays for — see `visibleNeeds`.
         // An open panel is a reader too — see `MenuBarWidgetController.isPanelOpen`.
         let panelOpen = ((widgets?.isPanelOpen ?? false) || batteryMenuIsOpen) && ScreenWatch.shared.isWatched
+        // What the local API asked for since the last tick, taken once.
+        let apiNeedsNow = apiNeeds, apiFullNow = apiWantsFull, apiAttributionNow = apiWantsAttribution
+        apiNeeds = []
+        apiWantsFull = false
+        apiWantsAttribution = false
+        // Named for what it is: the sampling closure below has a `tickStartedAt` of its own, a moment later.
+        let apiTickStartedAt = Date()
         let needs = Self.samplingNeeds(base: visible ? visibleNeeds : hiddenNeeds, gameShowing: gameMode?.isShowing ?? false)
+            .union(apiNeedsNow)
         // Main-thread state for the same reason: the widget configs live here.
         let widgetNeedsFull = Settings.shared.menuBarWidgetsEnabled
             && Self.widgetsNeedFullSample(configs: widgets?.configs ?? [])
@@ -1129,7 +1167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
         // One tick at a time, on one queue. A tick arriving while the previous one
         // is still running is dropped, not queued and not run beside it.
-        sampleGate.submit(on: sampling) { [weak self] in
+        let admitted = sampleGate.submit(on: sampling) { [weak self] in
             guard let self else { return }
             // `ANODE_LOG_TICKS=1` prints what each tick actually cost, in CPU
             // rather than wall time, and which kind it was.
@@ -1162,14 +1200,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             //
             // Attribution stays gated on `visible` below: the per-app rollup feeds
             // the process table and the drill-down, and the panel shows none of it.
-            let wantFull = Self.wantsFullSample(
+            let wantFull = apiFullNow || Self.wantsFullSample(
                 visible: visible, panelOpen: panelOpen,
                 widgetNeedsFull: widgetNeedsFull, logging: logging,
                 sinceLastFull: Date().timeIntervalSince(self.lastFullTick),
                 backgroundInterval: self.backgroundFullInterval)
             // Attribution only when someone can see it. The rollup feeds the
             // process table and the drill-down, both of which are off screen.
-            guard let snap = m.tick(full: wantFull, attribution: visible) else { return }
+            // The system rollup behind `attribution` throttles itself (`refreshIfNeeded`), so a local API request for the app
+            // list asks for it no more often than the window being open would. Only that request: a tick forced for anything
+            // else does not start it.
+            guard let snap = m.tick(full: wantFull, attribution: visible || apiAttributionNow) else {
+                // Nothing came of this tick, and a caller waiting on it must not be left waiting for the one after.
+                DispatchQueue.main.async { [weak self] in self?.releaseAPIWaiters(startedAt: apiTickStartedAt) }
+                return
+            }
             if wantFull { self.lastFullTick = Date() }
             // Memory Watch rides this tick: no timer of its own (nil while its box is unticked).
             if let leak = self.leakWatch { MemoryWatchHook.feed(leak, sweep: wantFull ? m.latestSweep : nil, awake: PowerMonitor.awakeSeconds(), wall: Date()) }
@@ -1289,7 +1334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
             DispatchQueue.main.async {
                 // A normal tick that was already on the queue when Ultra Low Power Mode came on: its numbers are from before.
-                guard !UltraQuiet.isOn else { return }
+                guard !UltraQuiet.isOn else { self.releaseAPIWaiters(startedAt: apiTickStartedAt); return }
                 // The sampling queue's cost is logged above; this is the OTHER
                 // half of a tick, and the half that was never measured — the
                 // menu bar widgets redraw here on every hidden tick.
@@ -1331,6 +1376,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
                 // up). Here and not in `apply`, which a hidden window's tick never reaches, and a game is always in front
                 // of a hidden window.
                 self.gameMode?.refresh()
+                self.releaseAPIWaiters(startedAt: apiTickStartedAt)
+            }
+        }
+        // Turned away because the last tick was still running: what the local API asked for was not read, so it stays asked,
+        // and while someone is waiting for it the tick is asked for again shortly (not left to the next timer tick, which
+        // with the window closed is eight seconds off).
+        if admitted {
+            apiRetries = 0
+        } else {
+            apiNeeds.formUnion(apiNeedsNow)
+            if apiFullNow { apiWantsFull = true }
+            if apiAttributionNow { apiWantsAttribution = true }
+            if !apiWaiters.isEmpty, apiRetries < 20 {
+                apiRetries += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.refresh() }
             }
         }
 
@@ -1338,6 +1398,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         // this tick's count. A dropped tick is a span of time the app measured
         // nothing over; the one thing it must never be is silent.
         MetricRegistry.shared.update(droppedSamples: sampleGate.dropped)
+    }
+
+    // ── The local API's asks ────────────────────────────────────────────────
+
+    /// Take a fresh reading for the local API, through the app's own sampling queue (never a second sampler), and call
+    /// `completion` on the main thread once it is in `MetricRegistry`. CPU, network and disk are rates, so when the last
+    /// system reading is old this takes two, `LocalAPI.primeGap` apart. Nothing is forced in Ultra Low Power Mode: the
+    /// caller gets the last readings, with their age.
+    func sampleForAPI(needs: SystemMetrics.Needs, full: Bool, attribution: Bool, completion: @escaping () -> Void) {
+        guard monitor != nil, !UltraQuiet.isOn else { return completion() }
+        // Two readings when the last system sample is old OR did not read everything (the usual state with the window closed):
+        // CPU, network and disk are rates, and a first read after a long gap would be an average over the gap.
+        let system = MetricRegistry.shared.latestSystem()
+        let age = MetricRegistry.shared.latestSystemAge() ?? .infinity
+        let needsPair = age > LocalAPI.ratesStaleAfter || !(system?.isComplete ?? false)
+        func ask(_ done: @escaping () -> Void) {
+            apiNeeds.formUnion(needs)
+            if full { apiWantsFull = true }
+            if attribution { apiWantsAttribution = true }
+            apiWaiters.append((Date(), done))
+            refresh()
+        }
+        guard needsPair else { return ask(completion) }
+        ask { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + LocalAPI.primeGap) {
+                guard let self else { return completion() }
+                self.apiNeeds.formUnion(needs)
+                if full { self.apiWantsFull = true }
+                if attribution { self.apiWantsAttribution = true }
+                self.apiWaiters.append((Date(), completion))
+                self.refresh()
+            }
+        }
+    }
+
+    /// A tick that STARTED after a caller asked has read what they asked for. Callers older than the API's own reply limit are
+    /// let go too: their request has already been answered with a timeout.
+    private func releaseAPIWaiters(startedAt: Date) {
+        var ready: [() -> Void] = [], waiting: [(requestedAt: Date, done: () -> Void)] = []
+        for w in apiWaiters {
+            if w.requestedAt <= startedAt || Date().timeIntervalSince(w.requestedAt) > 2 * LocalAPI.replyTimeout {
+                ready.append(w.done)
+            } else {
+                waiting.append(w)
+            }
+        }
+        apiWaiters = waiting
+        ready.forEach { $0() }
     }
 
     func apply(_ s: PowerMonitor.Snapshot) {
@@ -2946,6 +3054,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     /// runs until it matters. AppKit does not call this for a crash or a SIGKILL,
     /// which is exactly why the release cannot live only here.
     func applicationWillTerminate(_ note: Notification) {
+        localAPI?.stop()   // the socket file goes with it
         // First, before the rest of the app tears down: a mode that is on has other apps stopped and the screen held down,
         // and they are continued and put back before anything below runs (the helper link goes below).
         ultraLowPower?.shutdown()

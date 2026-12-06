@@ -67,6 +67,7 @@ final class BetaFeaturesWindowController: NSWindowController {
                  UltraLowPowerFeature(settings: settings, candidates: UltraLowPowerRuntime.candidatesNow)]
         // Its own statement: one more element in the list above is one more for the type checker to place.
         list.append(MemoryWatchFeature(settings: settings))
+        list.append(LocalAPIFeature(settings: settings))
         return list
     }
 

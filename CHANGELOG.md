@@ -7,6 +7,12 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.33.0 — 2026-12-05
+- Programs on your Mac, and Claude, can now ask Anode for its readings and change a few things. Settings → Beta Features → Programs & Claude has the switches. Anode answers through a private file only you can open, with an `anode` command (it can be added to your Terminal from that section) and a Claude connector (`anode mcp`). Nothing leaves your Mac and nothing asks for a password.
+- What they can read: the battery and the time left, the charger's watts, CPU, GPU, memory, temperatures, fans, SSD wear, which apps use the most power, and the settings you have changed. What they can change, only after you tick "Let other programs change charge and Keep Awake settings" (off until you do): the charge limit, Charge to Full, Soft Drain, Ready By and Never Sleep. Always Stay Awake, fan control and Hard Drain cannot be reached this way.
+- For developers there is also a web address, `http://127.0.0.1:48620`, which is off until you turn it on. It needs a key (Copy Key and New Key are in the same section), and a web page in your browser is refused even with the key. The guide is in `docs/API.md`.
+- Uninstalling Anode now also removes the `anode` command's link, the key for the web address, and the private file, and leaves a link or file of yours that is not Anode's.
+
 ## 1.32.0 — 2026-12-04
 - Charge Control: each day of the week can now have its own charge limit and its own Ready By time (By Day of the Week, under Ready By). Days left on Default use your usual settings. When the next day's limit is lower, it takes over an hour early for every 10% lower (from 100% to 80% at 10 pm) so a full battery has time to come down. A higher limit takes over at midnight and wakes the Mac to do it.
 - Ready By now starts charging based on how fast your charger actually charges and how much power the Mac is using, so a small charger or a busy Mac starts sooner. When you plug in, Anode charges for about 4 minutes to measure that charger before it holds the battery. It also leaves a little more time to spare: 15 minutes plus 15% of the time the charge should take.

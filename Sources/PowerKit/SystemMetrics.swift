@@ -688,6 +688,15 @@ public final class DiskActivity {
 
 /// One place the app can pull every non-power reading, so the sampling loop does
 /// not grow a new dependency per metric.
+extension SystemMetrics.Snapshot {
+    /// Every subsystem the local API reports was read in this sample. A tick reads only what a menu bar widget or the window
+    /// shows, so with the window closed this is usually false even for a snapshot a second old: its age says when it was taken,
+    /// not that it holds the CPU, the GPU, the memory, the network, the disk and the sensors.
+    public var isComplete: Bool {
+        cpu != nil && memory != nil && gpu != nil && network != nil && disk != nil && sensorsSampled
+    }
+}
+
 public final class SystemMetrics {
     public struct Snapshot {
         public let cpu: CPUUsage.Sample?

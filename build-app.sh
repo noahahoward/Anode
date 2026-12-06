@@ -8,6 +8,10 @@ CONFIG="${1:-release}"
 APP="Anode.app"
 BIN="AnodeApp"
 HELPER="AnodeHelper"
+# The `anode` command (Programs & Claude in Beta Features): a small client for the app's local API. SwiftPM calls the product
+# AnodeCLI because the diagnostics tool already owns the name `anode`; in the bundle it is Contents/MacOS/anode.
+CLI="AnodeCLI"
+CLI_NAME="anode"
 ICON="Resources/AppIcon.icon"
 
 # ── Version ─────────────────────────────────────────────────────────────────
@@ -17,7 +21,7 @@ ICON="Resources/AppIcon.icon"
 # report can quote what About says and the answer maps to an exact commit —
 # which matters more than usual here, because there is no update mechanism and
 # an installed build may be weeks old.
-VERSION="1.32.0"
+VERSION="1.33.0"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 # Absolute, and resolved through any symlink, because it is written into a
@@ -51,26 +55,31 @@ FAST_FLAGS=(--build-system native -Xswiftc -no-whole-module-optimization)
 BUILD_FLAGS=()
 if [ "$CONFIG" = "release" ] && [ "${ANODE_SLOW_BUILD:-0}" != "1" ]; then
   if swift build -c "$CONFIG" "${FAST_FLAGS[@]}" --product "$BIN" \
-     && swift build -c "$CONFIG" "${FAST_FLAGS[@]}" --product "$HELPER"; then
+     && swift build -c "$CONFIG" "${FAST_FLAGS[@]}" --product "$HELPER" \
+     && swift build -c "$CONFIG" "${FAST_FLAGS[@]}" --product "$CLI"; then
     BUILD_FLAGS=("${FAST_FLAGS[@]}")
   else
     echo "  (the faster build did not work with this toolchain; building the standard way)"
     swift build -c "$CONFIG" --product "$BIN"
     swift build -c "$CONFIG" --product "$HELPER"
+    swift build -c "$CONFIG" --product "$CLI"
   fi
 else
   swift build -c "$CONFIG" --product "$BIN"
   swift build -c "$CONFIG" --product "$HELPER"
+  swift build -c "$CONFIG" --product "$CLI"
 fi
 BIN_DIR="$(swift build -c "$CONFIG" ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"} --show-bin-path)"
 BUILT="$BIN_DIR/$BIN"
 BUILT_HELPER="$BIN_DIR/$HELPER"
+BUILT_CLI="$BIN_DIR/$CLI"
 
 echo "› assembling ${APP}…"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BUILT" "$APP/Contents/MacOS/$BIN"
 cp "$BUILT_HELPER" "$APP/Contents/MacOS/$HELPER"
+cp "$BUILT_CLI" "$APP/Contents/MacOS/$CLI_NAME"
 
 # ── Icon ────────────────────────────────────────────────────────────────────
 # Icon Composer (.icon) source, compiled with actool. This emits BOTH:
@@ -205,6 +214,8 @@ PLIST
 # every connection with an identity mismatch nobody can explain.
 codesign --force --sign - "$APP/Contents/MacOS/$HELPER" 2>/dev/null \
   || echo "  (ad-hoc signing of the Anode helper skipped)"
+codesign --force --sign - "$APP/Contents/MacOS/$CLI_NAME" 2>/dev/null \
+  || echo "  (ad-hoc signing of the anode command skipped)"
 
 # The APP is signed with the local identity when one exists, and ad-hoc when not.
 #

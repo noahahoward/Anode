@@ -112,4 +112,46 @@ final class UninstallDataTests: XCTestCase {
         }
         XCTAssertTrue(text.contains("\"$SUPPORT\""), "uninstall.sh does not remove the folder")
     }
+
+    // ── The local API's files ───────────────────────────────────────────────
+
+    func testThePlanRemovesTheAPISocketAndKeyWithoutRemovingData() {
+        let plan = Uninstall.plan(removingData: false, home: "/h", exists: { _ in true })
+        XCTAssertTrue(plan.scripts.contains("/h/Library/Application Support/Anode/api.sock"))
+        XCTAssertTrue(plan.scripts.contains("/h/Library/Application Support/Anode/api-key"))
+        XCTAssertTrue(plan.data.isEmpty, "the history and settings are still kept")
+    }
+
+    func testTheCommandLinkIsListedOnlyWhenItPointsIntoTheBundleBeingRemoved() {
+        let command = "/h/Applications/Anode.app/Contents/MacOS/anode"
+        XCTAssertEqual(Uninstall.plan(removingData: false, home: "/h", exists: { _ in true }, linkTarget: { _ in command }).commandLink,
+                       "/h/.local/bin/anode")
+        XCTAssertNil(Uninstall.plan(removingData: false, home: "/h", exists: { _ in true },
+                                    linkTarget: { _ in "/elsewhere/Anode.app/Contents/MacOS/anode" }).commandLink,
+                     "another install's command")
+        XCTAssertNil(Uninstall.plan(removingData: false, home: "/h", exists: { _ in true }, linkTarget: { _ in nil }).commandLink,
+                     "not a link, or nothing there")
+        XCTAssertNil(Uninstall.plan(removingData: false, home: "/h", exists: { _ in false }, linkTarget: { _ in command }).commandLink,
+                     "no bundle to point into")
+        XCTAssertNil(Uninstall.plan(removingData: false, home: "/h", exists: { _ in true },
+                                    linkTarget: { _ in "/h/Applications/Anode.app" }).commandLink, "the folder itself is not the command")
+    }
+
+    func testTheSummaryNamesTheCommandLink() {
+        let plan = Uninstall.plan(removingData: false, home: "/h", exists: { _ in true },
+                                  linkTarget: { _ in "/h/Applications/Anode.app/Contents/MacOS/anode" })
+        XCTAssertTrue(Uninstall.summary(plan, removingData: false).contains("• /h/.local/bin/anode"))
+    }
+
+    func testTheScriptRemovesTheSameAPIFilesAndTheLink() throws {
+        let script = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("uninstall.sh")
+        let text = try String(contentsOf: script, encoding: .utf8)
+        XCTAssertTrue(text.contains("\"$SUPPORT/api.sock\""), "uninstall.sh does not remove the API's socket")
+        XCTAssertTrue(text.contains("\"$SUPPORT/api-key\""), "uninstall.sh does not remove the web address's key")
+        XCTAssertTrue(text.contains("COMMAND_LINK=\"$HOME/.local/bin/anode\""), "uninstall.sh does not look at the command's link")
+        XCTAssertTrue(text.contains("\"$bundle\"/*"), "uninstall.sh would remove a link that is not into the bundle it removes")
+        XCTAssertEqual(LocalAPICommandLink.linkPath(home: "$HOME"), "$HOME/.local/bin/anode", "the two name the same place")
+    }
 }

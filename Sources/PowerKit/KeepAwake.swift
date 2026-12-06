@@ -137,6 +137,10 @@ public final class KeepAwake {
     /// True while a `disablesleep` this app turned on is still on.
     var weSetSleepDisabled: Bool { defaults.bool(forKey: Self.weSetItKey) }
 
+    /// An earlier Always Stay Awake left the Mac's "do not sleep" setting on, and Anode still has to put it back. Stopping or
+    /// switching mode would run `sudo -n pmset` to do that, which nothing in the local API may cause.
+    public var hasSleepSettingToRestore: Bool { weSetSleepDisabled }
+
     /// Begin (or switch to) `mode`. Throws without having changed anything if it cannot be done in full.
     public func start(_ mode: KeepAwakeMode, for duration: TimeInterval? = nil) throws {
         if mode == .alwaysAwake {
