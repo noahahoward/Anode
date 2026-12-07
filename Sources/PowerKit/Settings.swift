@@ -134,6 +134,8 @@ public final class Settings {
         /// Fan curves (Fans tab): whether the temperature-to-speed curve drives the fans, the curve's points (JSON text),
         /// and which temperature it follows.
         public static let fanCurveEnabled = "fanCurveEnabled"
+        /// Fan control was off and switching the curve on turned it on, so switching the curve off turns it off again.
+        public static let fanCurveStartedFanControl = "fanCurveStartedFanControl"
         public static let fanCurvePoints = "fanCurvePoints"
         public static let fanCurveSensor = "fanCurveSensor"
         /// Wildcard — an observer registered on this key fires for every change.
@@ -319,6 +321,7 @@ public final class Settings {
         static let localAPIWebEnabled = false
         /// OFF: the curve writes to the fans, so the person turns it on. An update never changes it.
         static let fanCurveEnabled = false
+        static let fanCurveStartedFanControl = false
         static let fanCurve = FanCurve.standard
         static let fanCurveSensor = FanCurveSensor.hottestDie
         /// Matches what the status item shows today: smoothed drain + runtime.
@@ -457,6 +460,7 @@ public final class Settings {
         var localAPIChangesAllowed: Bool
         var localAPIWebEnabled: Bool
         var fanCurveEnabled: Bool
+        var fanCurveStartedFanControl: Bool
         var fanCurve: FanCurve
         var fanCurveSensor: FanCurveSensor
     }
@@ -1406,6 +1410,14 @@ public final class Settings {
         set { writeBool(Key.fanCurveEnabled, \.fanCurveEnabled, newValue, Default.fanCurveEnabled) }
     }
 
+    /// Fan control was off when the curve was switched on, and the curve turned it on. Switching the curve off then
+    /// turns fan control off again; when the person had fan control on already, it stays on.
+    public var fanCurveStartedFanControl: Bool {
+        get { Settings.readBool(defaults, Key.fanCurveStartedFanControl, Default.fanCurveStartedFanControl) }
+        set { writeBool(Key.fanCurveStartedFanControl, \.fanCurveStartedFanControl, newValue,
+                        Default.fanCurveStartedFanControl) }
+    }
+
     /// The curve's points, stored as JSON text. Text that is not a curve reads as the standard curve; a curve that
     /// breaks the rules is made safe by whoever runs it (`FanCurve.conformed`), because only they know the chip.
     public var fanCurve: FanCurve {
@@ -1725,6 +1737,7 @@ public final class Settings {
         if old.localAPIChangesAllowed != now.localAPIChangesAllowed { notify(Key.localAPIChangesAllowed) }
         if old.localAPIWebEnabled != now.localAPIWebEnabled { notify(Key.localAPIWebEnabled) }
         if old.fanCurveEnabled != now.fanCurveEnabled { notify(Key.fanCurveEnabled) }
+        if old.fanCurveStartedFanControl != now.fanCurveStartedFanControl { notify(Key.fanCurveStartedFanControl) }
         if old.fanCurve != now.fanCurve { notify(Key.fanCurvePoints) }
         if old.fanCurveSensor != now.fanCurveSensor { notify(Key.fanCurveSensor) }
     }
@@ -1990,6 +2003,7 @@ public final class Settings {
                localAPIChangesAllowed: readBool(d, Key.localAPIChangesAllowed, Default.localAPIChangesAllowed),
                localAPIWebEnabled: readBool(d, Key.localAPIWebEnabled, Default.localAPIWebEnabled),
                fanCurveEnabled: readBool(d, Key.fanCurveEnabled, Default.fanCurveEnabled),
+               fanCurveStartedFanControl: readBool(d, Key.fanCurveStartedFanControl, Default.fanCurveStartedFanControl),
                fanCurve: readFanCurve(d),
                fanCurveSensor: readFanCurveSensor(d))
     }

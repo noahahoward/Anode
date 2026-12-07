@@ -109,6 +109,57 @@ final class FanCurvePanelTests: XCTestCase {
         XCTAssertTrue(panel.curveUpdateButtonIsHidden)
     }
 
+    // Fan control was off: the curve switches it on to work, and switching the curve off puts it back.
+    func testSwitchingTheCurveOffTurnsFanControlOffAgainWhenTheCurveTurnedItOn() {
+        settings.fanControlEnabled = false
+        panel.setCurve(on: true)
+        XCTAssertTrue(settings.fanControlEnabled, "the curve needs fan control")
+        XCTAssertTrue(settings.fanCurveStartedFanControl)
+
+        panel.setCurve(on: false)
+        XCTAssertFalse(settings.fanCurveEnabled)
+        XCTAssertFalse(settings.fanControlEnabled, "it was off before the curve, so it is off after")
+        XCTAssertFalse(settings.fanCurveStartedFanControl)
+    }
+
+    // Fan control was on before the curve: the curve going off leaves it on.
+    func testSwitchingTheCurveOffLeavesFanControlOnWhenItWasOnBefore() {
+        XCTAssertTrue(settings.fanControlEnabled)
+        panel.setCurve(on: true)
+        XCTAssertFalse(settings.fanCurveStartedFanControl)
+        panel.setCurve(on: false)
+        XCTAssertTrue(settings.fanControlEnabled)
+    }
+
+    // Moving a fan by hand while the curve was on is using fan control: it stays on when the curve ends.
+    func testAManualWriteKeepsFanControlOnWhenTheCurveGoes() {
+        settings.fanControlEnabled = false
+        panel.setCurve(on: true)
+        XCTAssertTrue(settings.fanCurveStartedFanControl)
+        host.noteManualWrite()
+        XCTAssertFalse(settings.fanCurveStartedFanControl)
+        XCTAssertTrue(settings.fanControlEnabled)
+    }
+
+    // Handing the fans back by hand ends the curve, and fan control too when the curve was what turned it on.
+    func testAHandBackEndsFanControlToWhenTheCurveHadTurnedItOn() {
+        settings.fanControlEnabled = false
+        panel.setCurve(on: true)
+        panel.hardwareViewFan(index: 0, rpm: nil, fans: fans)
+        XCTAssertFalse(settings.fanCurveEnabled)
+        XCTAssertFalse(settings.fanControlEnabled)
+        XCTAssertFalse(settings.fanCurveStartedFanControl)
+    }
+
+    // A speed set by hand ends the curve but needs fan control: it stays on.
+    func testASpeedSetByHandKeepsFanControlOn() {
+        settings.fanControlEnabled = false
+        panel.setCurve(on: true)
+        panel.hardwareViewFan(index: 0, rpm: 4000, fans: fans)
+        XCTAssertFalse(settings.fanCurveEnabled)
+        XCTAssertTrue(settings.fanControlEnabled)
+    }
+
     func testTurningFanControlOffTurnsTheCurveOff() {
         panel.setCurve(on: true)
         XCTAssertNotNil(host.controller)

@@ -407,8 +407,12 @@ final class FanControlPanel: NSView {
             pendingWish.removeAll()
             guard agreed else { return render() }
         }
+        // Handing the fans back ends the curve, and with it fan control when the curve was what turned it on. A speed
+        // the person sets by hand is fan control being used, so it stays on (the host clears the memory).
+        let curveStartedFanControl = settings.fanCurveStartedFanControl && curveHost.controller != nil
         curveStepsAside()
         perform(session.apply(g))
+        if curveStartedFanControl, case .release = g { turnFanControlOff() }
     }
 
     /// The Hardware View's fan slider, as the same gesture this strip's own slider sends: a speed (`rpm`) is `setSpeed` with that
@@ -581,6 +585,13 @@ final class FanControlPanel: NSView {
     @objc private func disableTapped() {
         // Fan control off is the curve off too: it has nothing to drive.
         curveHost.disable()
+        turnFanControlOff()
+    }
+
+    /// Fan control off: the fans handed back, the helper let go of, the switch cleared. The curve is dealt with by the
+    /// caller. Also what switching the curve off does when the curve was what turned fan control on.
+    private func turnFanControlOff() {
+        settings.fanCurveStartedFanControl = false
         // Release before disconnecting rather than relying on the dead man's
         // switch: the user asked for this one, so it should be reported.
         perform(session.apply(.release))
@@ -1491,10 +1502,13 @@ final class FanControlPanel: NSView {
                 say("Update the Anode helper first: the curve needs the one that comes with this version.")
                 return render()
             }
+            let fanControlWasOn = settings.fanControlEnabled
             guard installed, ensureFanControlIsOn() else {
                 curveToggle.state = .off
                 return render()
             }
+            // Remembered so that switching the curve off puts fan control back as it was: off, when it was off.
+            settings.fanCurveStartedFanControl = !fanControlWasOn
             // Whatever the sliders held is handed back first, for real: if the curve then cannot take over (no sensor
             // yet, an old helper) a manual hold must not be left behind with nobody to renew or end it. Fans only
             // where the helper knows how; the old way, which also reconnects a cut charger, where it does not.
@@ -1510,7 +1524,12 @@ final class FanControlPanel: NSView {
             curveHost.enable()
         } else {
             curveHost.disable()
-            say("The fan curve is off. macOS is deciding.")
+            if settings.fanCurveStartedFanControl {
+                turnFanControlOff()
+                say("The fan curve is off, and so is fan control. macOS is deciding.")
+            } else {
+                say("The fan curve is off. macOS is deciding.")
+            }
         }
         render()
     }

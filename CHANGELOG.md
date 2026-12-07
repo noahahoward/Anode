@@ -7,6 +7,10 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.34.1 — 2026-12-06
+- Switching the fan curve off now turns fan control off too when the curve was what turned it on. If fan control was already on before the curve, it stays on. Handing the fans back by hand from the Hardware tab does the same; setting a speed by hand keeps fan control on.
+- If Anode freezes while the fan curve is on, the helper now gives back every fan it was holding for the curve, even if a speed for a different fan was set by hand in the meantime. Before, that could leave a stopped fan without a time limit.
+
 ## 1.34.0 — 2026-12-06
 - Fans tab: you can now draw a fan curve. Drag points on the graph to say how fast the fans should run at each chip temperature, then switch the curve on. Fans can stop completely at a low temperature. From 65 °C they are always kept on, and at 90 °C they are at full speed, whatever the curve says.
 - The fans change speed smoothly instead of in steps: they speed up by at most 20% a second and slow down a little more gently, and Anode looks at the temperature more often the hotter the chip is. A sudden jump in heat is answered at once only at 95 °C or when macOS says the Mac is under serious pressure.

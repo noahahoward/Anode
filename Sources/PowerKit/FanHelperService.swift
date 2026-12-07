@@ -1375,9 +1375,12 @@ public final class FanHelperServer {
                             fanCount: hardware.controllableFanCount(),
                             version: FanDaemon.protocolVersion)
         case .command(.setTarget(let target)):
-            // A manual hold has no lease: whoever moved the slider is there to hold it.
-            leaseDeadline = nil
-            return set(target)
+            // A manual hold has no lease: whoever moved the slider is there to hold it. It ends the lease of THAT fan
+            // only: another fan still held on a lease (the curve's, perhaps stopped at 0 rpm) keeps its lease, so a
+            // frozen Anode cannot leave it held because of a write to a different fan.
+            let reply = set(target)
+            if reply.ok { endLease(of: target.index) }
+            return reply
         case .command(.releaseAll):
             leaseDeadline = nil
             return release()
@@ -2114,6 +2117,15 @@ public final class FanHelperServer {
     /// no timed wake. Loop thread only.
     private(set) var leaseDeadline: Date?
 
+    /// The fans held on the lease. The deadline above is one for them all; a plain target ends only its own fan's
+    /// part, and the deadline goes only when no leased fan is left. Loop thread only.
+    private(set) var leasedFans: Set<Int> = []
+
+    private func endLease(of index: Int) {
+        leasedFans.remove(index)
+        if leasedFans.isEmpty { leaseDeadline = nil }
+    }
+
     private func setLeased(_ target: FanTarget, leaseSeconds: Double) -> FanReply {
         guard leaseSeconds.isFinite,
               leaseSeconds >= Self.minLeaseSeconds, leaseSeconds <= Self.maxLeaseSeconds else {
@@ -2121,7 +2133,10 @@ public final class FanHelperServer {
                             + "\(Int(Self.minLeaseSeconds))–\(Int(Self.maxLeaseSeconds)) seconds")
         }
         let reply = set(target, allowStop: true)
-        if reply.ok { leaseDeadline = now().addingTimeInterval(leaseSeconds) }
+        if reply.ok {
+            leasedFans.insert(target.index)
+            leaseDeadline = now().addingTimeInterval(leaseSeconds)
+        }
         return reply
     }
 
@@ -2179,13 +2194,14 @@ public final class FanHelperServer {
         // out. Releasing unconditionally here would write a target to a fan
         // under perfectly good automatic control.
         guard !holdings.isEmpty else {
+            leasedFans = []
             return FanReply(ok: true,
                             message: "nothing to release — this helper has written no fan target")
         }
         let result = FanRelease.all(hardware: hardware, holdings: holdings)
         // Kept on a partial failure so a later release tries again rather than
         // reporting a machine as handed back when one fan was not.
-        if result.ok { holdings.forgetAll() }
+        if result.ok { holdings.forgetAll(); leasedFans = [] }
         return FanReply(ok: result.ok, message: result.message)
     }
 }

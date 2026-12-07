@@ -34,6 +34,14 @@ final class FanCurveSettingsTests: XCTestCase {
         XCTAssertEqual(other.fanCurveSensor, .cpuAverage)
     }
 
+    func testWhetherTheCurveTurnedFanControlOnIsOffByDefaultAndStoredUnderAFrozenName() {
+        let s = Settings(defaults: defaults)
+        XCTAssertFalse(s.fanCurveStartedFanControl)
+        s.fanCurveStartedFanControl = true
+        XCTAssertTrue(Settings(defaults: defaults).fanCurveStartedFanControl)
+        XCTAssertEqual(defaults.object(forKey: "anode.fanCurveStartedFanControl") as? Bool, true)
+    }
+
     /// The storage names are spelled out: a rename would turn the person's choice back to the default.
     func testStoredNamesAreFrozen() {
         let s = Settings(defaults: defaults)

@@ -100,6 +100,32 @@ final class FanHelperLeaseTests: XCTestCase {
         XCTAssertTrue(fanIsHeld, "a slider hold has no lease and must stay")
     }
 
+    // A plain target for one fan must not cancel the lease another fan is held on: a stopped fan would be left stopped
+    // if Anode froze after it.
+    func testAPlainTargetForOneFanLeavesTheLeaseOfAnotherAlone() {
+        fans = FakeFans([0: limits, 1: limits])
+        fans.seedTarget(0, 0); fans.seedMode(0, SMCFanMode.automatic)
+        fans.seedTarget(1, 0); fans.seedMode(1, SMCFanMode.automatic)
+        let server = makeServer()
+        XCTAssertTrue(server.handle(.command(.setLeasedTarget(FanTarget(index: 0, rpm: 0), leaseSeconds: 15))).ok)
+        XCTAssertTrue(server.handle(.command(.setLeasedTarget(FanTarget(index: 1, rpm: 4000), leaseSeconds: 15))).ok)
+
+        XCTAssertTrue(server.handle(.command(.setTarget(FanTarget(index: 1, rpm: 6000)))).ok)
+        XCTAssertEqual(server.leasedFans, [0], "only fan 1's part of the lease ends")
+        XCTAssertNotNil(server.leaseDeadline, "fan 0 is still on its lease")
+
+        clock = t0.addingTimeInterval(16)
+        server.expireLeaseIfDue()
+        XCTAssertFalse(fanIsHeld, "the stopped fan must be handed back when the lease runs out")
+        XCTAssertTrue(server.leasedFans.isEmpty)
+        XCTAssertNil(server.leaseDeadline)
+
+        // And the last leased fan taking a plain target ends the lease altogether.
+        _ = server.handle(leased(5000, lease: 15))
+        XCTAssertTrue(server.handle(.command(.setTarget(FanTarget(index: 0, rpm: 6000)))).ok)
+        XCTAssertNil(server.leaseDeadline)
+    }
+
     func testReleaseFansAndReleaseAllBothClearTheLease() {
         let server = makeServer()
         _ = server.handle(leased(5000, lease: 15))

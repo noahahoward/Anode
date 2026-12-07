@@ -179,6 +179,8 @@ final class FanCurveHost {
 
     /// A manual fan write is about to happen. Call before sending it.
     func noteManualWrite() {
+        // The person is now using fan control for themselves: it stays on when the curve goes.
+        settings.fanCurveStartedFanControl = false
         guard let controller else { return }
         self.controller = nil
         controller.noteManualWrite()
