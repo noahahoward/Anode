@@ -131,6 +131,11 @@ public final class Settings {
         /// settings, and whether the web address for developers is on. Reading needs neither.
         public static let localAPIChangesAllowed = "localAPIChangesAllowed"
         public static let localAPIWebEnabled = "localAPIWebEnabled"
+        /// Fan curves (Fans tab): whether the temperature-to-speed curve drives the fans, the curve's points (JSON text),
+        /// and which temperature it follows.
+        public static let fanCurveEnabled = "fanCurveEnabled"
+        public static let fanCurvePoints = "fanCurvePoints"
+        public static let fanCurveSensor = "fanCurveSensor"
         /// Wildcard — an observer registered on this key fires for every change.
         public static let any = "*"
     }
@@ -312,6 +317,10 @@ public final class Settings {
         /// Both OFF: a program changing the charge limit, or a port opened, is for the owner to ask for.
         static let localAPIChangesAllowed = false
         static let localAPIWebEnabled = false
+        /// OFF: the curve writes to the fans, so the person turns it on. An update never changes it.
+        static let fanCurveEnabled = false
+        static let fanCurve = FanCurve.standard
+        static let fanCurveSensor = FanCurveSensor.hottestDie
         /// Matches what the status item shows today: smoothed drain + runtime.
         // Must be real, currently-registered metric IDs. Stale ones are invisible
         // in the picker and get preserved forever as "unknown" bindings.
@@ -447,6 +456,9 @@ public final class Settings {
         var memoryWatchPressureWarning: Bool
         var localAPIChangesAllowed: Bool
         var localAPIWebEnabled: Bool
+        var fanCurveEnabled: Bool
+        var fanCurve: FanCurve
+        var fanCurveSensor: FanCurveSensor
     }
     private var snapshot: Values
     private var defaultsObserver: NSObjectProtocol?
@@ -1387,6 +1399,50 @@ public final class Settings {
         set { writeBool(Key.localAPIWebEnabled, \.localAPIWebEnabled, newValue, Default.localAPIWebEnabled) }
     }
 
+    /// The fan curve drives the fans (Fans tab). Off until the person turns it on; the saved choice is what starts the
+    /// curve again after a launch.
+    public var fanCurveEnabled: Bool {
+        get { Settings.readBool(defaults, Key.fanCurveEnabled, Default.fanCurveEnabled) }
+        set { writeBool(Key.fanCurveEnabled, \.fanCurveEnabled, newValue, Default.fanCurveEnabled) }
+    }
+
+    /// The curve's points, stored as JSON text. Text that is not a curve reads as the standard curve; a curve that
+    /// breaks the rules is made safe by whoever runs it (`FanCurve.conformed`), because only they know the chip.
+    public var fanCurve: FanCurve {
+        get { Settings.readFanCurve(defaults) }
+        set {
+            guard newValue != fanCurve, let text = Settings.encodeFanCurve(newValue) else { return }
+            defaults.set(text, forKey: Settings.storageKey(Key.fanCurvePoints))
+            reconcile()
+        }
+    }
+
+    /// Which temperature the curve follows.
+    public var fanCurveSensor: FanCurveSensor {
+        get { Settings.readFanCurveSensor(defaults) }
+        set {
+            guard newValue != fanCurveSensor else { return }
+            defaults.set(newValue.rawValue, forKey: Settings.storageKey(Key.fanCurveSensor))
+            reconcile()
+        }
+    }
+
+    private static func readFanCurve(_ d: UserDefaults) -> FanCurve {
+        guard let text = d.string(forKey: storageKey(Key.fanCurvePoints)),
+              let data = text.data(using: .utf8),
+              let curve = try? JSONDecoder().decode(FanCurve.self, from: data) else { return Default.fanCurve }
+        return curve
+    }
+
+    private static func encodeFanCurve(_ curve: FanCurve) -> String? {
+        guard let data = try? JSONEncoder().encode(curve) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func readFanCurveSensor(_ d: UserDefaults) -> FanCurveSensor {
+        d.string(forKey: storageKey(Key.fanCurveSensor)).flatMap(FanCurveSensor.init(rawValue:)) ?? Default.fanCurveSensor
+    }
+
     private static func readAlwaysKeep(_ d: UserDefaults) -> [String] {
         guard let text = d.string(forKey: storageKey(Key.ultraLowPowerAlwaysKeep)),
               let data = text.data(using: .utf8),
@@ -1668,6 +1724,9 @@ public final class Settings {
         if old.memoryWatchPressureWarning != now.memoryWatchPressureWarning { notify(Key.memoryWatchPressureWarning) }
         if old.localAPIChangesAllowed != now.localAPIChangesAllowed { notify(Key.localAPIChangesAllowed) }
         if old.localAPIWebEnabled != now.localAPIWebEnabled { notify(Key.localAPIWebEnabled) }
+        if old.fanCurveEnabled != now.fanCurveEnabled { notify(Key.fanCurveEnabled) }
+        if old.fanCurve != now.fanCurve { notify(Key.fanCurvePoints) }
+        if old.fanCurveSensor != now.fanCurveSensor { notify(Key.fanCurveSensor) }
     }
 
     // ── Plumbing ────────────────────────────────────────────────────────────
@@ -1929,7 +1988,10 @@ public final class Settings {
                memoryWatchIgnoredApps: readIDList(d, Key.memoryWatchIgnoredApps),
                memoryWatchPressureWarning: readBool(d, Key.memoryWatchPressureWarning, Default.memoryWatchPressureWarning),
                localAPIChangesAllowed: readBool(d, Key.localAPIChangesAllowed, Default.localAPIChangesAllowed),
-               localAPIWebEnabled: readBool(d, Key.localAPIWebEnabled, Default.localAPIWebEnabled))
+               localAPIWebEnabled: readBool(d, Key.localAPIWebEnabled, Default.localAPIWebEnabled),
+               fanCurveEnabled: readBool(d, Key.fanCurveEnabled, Default.fanCurveEnabled),
+               fanCurve: readFanCurve(d),
+               fanCurveSensor: readFanCurveSensor(d))
     }
 }
 

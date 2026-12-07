@@ -319,7 +319,14 @@ public enum FanDaemon {
     /// 5: no new command. `scheduleChargeLimit` takes a moment up to 17 hours ahead where it took 13, for Ready By's
     /// window of 16 hours. A helper that says less refuses a plan further off than 13 hours, so with one the app keeps
     /// the window at 12 (`ChargePolicy.readyByWindowWithAnOlderHelper`).
-    public static let protocolVersion = 5
+    /// 6: adds `setLeasedTarget` (a fan target the helper hands back by itself, fans only, unless it is renewed) and
+    /// `releaseFans` (fans only, the charger and Low Power Mode left alone), for fan curves. A helper that speaks 5
+    /// closes the connection on a command it does not know, which hands the fans back; the app sends these only to a
+    /// helper that has said 6 (`HelperConnection.speaksFanLease`).
+    /// 7: `setLeasedTarget` with 0 rpm STOPS the fan (forced mode, target 0), which a plain `setTarget` still never does:
+    /// it clamps to the fan's minimum. Version 6 clamped a leased 0 to the minimum too, so a curve whose "off" must stop
+    /// the fans needs 7 (`HelperConnection.speaksFanLease` now means 7).
+    public static let protocolVersion = 7
 
     /// The argument that tells the helper it is the installed daemon rather than
     /// a session helper. The difference is the pin, and where the socket comes

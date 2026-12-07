@@ -1013,7 +1013,8 @@ final class FanPanelSharingTests: XCTestCase {
                            + "Fan control is as it was.")
         let alert = FanControlPanel.installAlert(helper: "/x", origin: .ultraLowPower)
         XCTAssertEqual(alert.messageText, "Install the Anode helper?")
-        XCTAssertTrue(alert.informativeText.contains("switch macOS's Low Power Mode on and put it back"), alert.informativeText)
+        let shown = FanControlPanel.disclosureText(of: alert)
+        XCTAssertTrue(shown.contains("switch macOS's Low Power Mode on and put it back"), shown)
     }
 
     /// The helper installed before this release speaks 3, and this app speaks 4. The strip does not turn it away: it
@@ -1039,6 +1040,18 @@ final class FanPanelSharingTests: XCTestCase {
         XCTAssertTrue(panel.session.enabled)
     }
 
+    /// Updating a helper that was already installed is not a request for fan control: it stays as it was, on or off.
+    func testUpdatingTheHelperLeavesFanControlAsItWas() {
+        for before in [false, true] {
+            settings.fanControlEnabled = before
+            let panel = FanControlPanel(frame: NSRect(x: 0, y: 0, width: 420, height: 200),
+                                        settings: settings, link: connection)
+            panel.installSucceeded(from: .fansTab, replacing: true)
+            XCTAssertEqual(settings.fanControlEnabled, before)
+            XCTAssertEqual(panel.session.enabled, before)
+        }
+    }
+
     /// The confirmation names the helper; from Charge Control it does not call it the Anode helper. The body lists
     /// everything the helper can do either way.
     func testTheConfirmationFromChargeControlIsNotAboutFans() {
@@ -1046,8 +1059,9 @@ final class FanPanelSharingTests: XCTestCase {
                                                   origin: .chargeControl)
         XCTAssertFalse(charge.messageText.localizedCaseInsensitiveContains("fan"), charge.messageText)
         XCTAssertTrue(charge.messageText.contains("Anode helper"), charge.messageText)
-        XCTAssertTrue(charge.informativeText.contains("set the macOS charge limit"), charge.informativeText)
-        XCTAssertTrue(charge.informativeText.contains("cut the charger"), charge.informativeText)
+        let chargeText = FanControlPanel.disclosureText(of: charge)
+        XCTAssertTrue(chargeText.contains("set the macOS charge limit"), chargeText)
+        XCTAssertTrue(chargeText.contains("cut the charger"), chargeText)
         let fansTab = FanControlPanel.installAlert(helper: "/x", origin: .fansTab)
         XCTAssertEqual(fansTab.messageText, "Install the Anode helper?")
     }
@@ -1057,7 +1071,7 @@ final class FanPanelSharingTests: XCTestCase {
     /// its exact title and says where it is.
     func testTheConfirmationBodyIsTrueFromBothPlaces() {
         for origin in [FanControlPanel.InstallOrigin.fansTab, .chargeControl] {
-            let body = FanControlPanel.installAlert(helper: "/x", origin: origin).informativeText
+            let body = FanControlPanel.disclosureText(of: FanControlPanel.installAlert(helper: "/x", origin: origin))
             XCTAssertFalse(body.contains("strip"), body)
             XCTAssertTrue(body.contains("the Anode helper"), body)
             XCTAssertTrue(body.contains("\"Uninstall Anode Helper\u{2026}\" in the Fans tab"), body)

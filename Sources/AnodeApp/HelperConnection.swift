@@ -58,6 +58,8 @@ final class HelperConnection {
         case powerMode
         /// The look a newly installed or updated Anode takes at what the installed helper speaks, let go at once.
         case offer
+        /// The fan curve, from the moment it is switched on until it is switched off.
+        case fanCurve
     }
 
     private let wire: HelperWire
@@ -112,6 +114,10 @@ final class HelperConnection {
     }
 
     static func speaksPowerMode(version: Int?) -> Bool { (version ?? 1) >= 4 }
+
+    /// Connected to a helper that knows `setLeasedTarget` and `releaseFans`: protocol 7 or later (6 had the lease but
+    /// no stop, which is the same command). A helper that speaks less closes the connection on them, with the same consequences as for the other commands.
+    static func speaksFanLease(version: Int?) -> Bool { (version ?? 1) >= 7 }
 
     // ── Claims ──────────────────────────────────────────────────────────────
 
@@ -188,6 +194,13 @@ final class HelperConnection {
             resets += 1
             notify()
         }
+    }
+
+    /// `send` from any thread. Only enqueues on the link's own queue and touches none of this class's state, so the
+    /// fan curve's loop, which does not run on the main thread, can keep renewing its lease while the main thread is
+    /// busy. The answer still arrives on the main thread (and not at all while that is frozen).
+    func sendFromAnyThread(_ command: FanCommand, _ done: @escaping (FanReply) -> Void) {
+        wire.send(command, done)
     }
 
     /// `send`, answered before it returns, or nil after `timeout`. Blocks the calling thread.

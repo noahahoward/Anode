@@ -7,6 +7,13 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.34.0 — 2026-12-06
+- Fans tab: you can now draw a fan curve. Drag points on the graph to say how fast the fans should run at each chip temperature, then switch the curve on. Fans can stop completely at a low temperature. From 65 °C they are always kept on, and at 90 °C they are at full speed, whatever the curve says.
+- The fans change speed smoothly instead of in steps: they speed up by at most 20% a second and slow down a little more gently, and Anode looks at the temperature more often the hotter the chip is. A sudden jump in heat is answered at once only at 95 °C or when macOS says the Mac is under serious pressure.
+- If Anode quits, crashes or freezes, the helper gives the fans back to macOS by itself within seconds. Nothing runs until the curve is switched on.
+- The curve needs the newer Anode helper. When the installed one is older, the Fans tab says so, shows an Update Anode Helper button beside the curve switch, and will not let the curve be switched on until it is updated (one password). Updating the helper no longer turns fan control on by itself.
+- The "Install the Anode helper?" window now fits on a small screen and keeps its buttons in view: the long explanation scrolls inside it, and a blank strip at the top of the window is gone.
+
 ## 1.33.2 — 2026-12-06
 - The `anode` command, and Claude's tools, now also print numbers as 78.6 instead of 78.599999999999994. 1.33.1 fixed that only in what other programs receive directly.
 

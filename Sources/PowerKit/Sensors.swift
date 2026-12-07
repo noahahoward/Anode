@@ -318,6 +318,19 @@ public enum Sensors {
     /// moving a slider and seeing the rpm follow is the whole feedback loop.
     public static func fansNow() -> [FanInfo] { store.fansOnly() }
 
+    /// Is this SMC key one of the chip's die temperatures? The same families `Inventory.cpuTemperature` and
+    /// `gpuTemperature` average: `Tp` and `Te` (CPU performance and efficiency cores) and `Tg` (GPU).
+    public static func isDieKey(_ key: String) -> Bool {
+        key.hasPrefix("Tp") || key.hasPrefix("Te") || key.hasPrefix("Tg")
+    }
+
+    /// The die temperatures and nothing else: the fan curve's reading.
+    ///
+    /// A full sweep re-reads every classified key (about 540 IOKit round trips, 90 ms wall and 10 ms CPU), which is far
+    /// too much to pay every few seconds for as long as a curve is on. This reads only the die keys off the discovery
+    /// the store already holds, so it costs a small fraction of that. Empty when the SMC cannot be opened.
+    public static func dieReadingsNow() -> [SensorReading] { store.diesOnly() }
+
     public static func hottest() -> SensorReading? { store.snapshot().hottest }
 
     /// The number worth putting in a menu bar widget.
@@ -412,6 +425,19 @@ public enum Sensors {
             lock.lock(); defer { lock.unlock() }
             guard let smc = connection(), let d = discover(smc) else { return [] }
             return d.fanIndices.compactMap { readFan(smc, index: $0) }
+        }
+
+        /// The die temperatures only; see `Sensors.dieReadingsNow`.
+        func diesOnly() -> [SensorReading] {
+            lock.lock(); defer { lock.unlock() }
+            guard let smc = connection(), let d = discover(smc) else { return [] }
+            var out: [SensorReading] = []
+            for (key, name, kind, confidence) in d.classified where kind == .temperature && Sensors.isDieKey(key) {
+                guard let s = smc.read(key), Sensors.plausible(kind, s.value) else { continue }
+                out.append(SensorReading(key: key, name: name, kind: kind, value: s.value,
+                                         unit: Self.unit(kind), confidence: confidence))
+            }
+            return out
         }
 
         func snapshot() -> Inventory {

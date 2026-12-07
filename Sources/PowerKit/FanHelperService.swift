@@ -961,6 +961,8 @@ public final class FanHelperServer {
                 let left = requestLineDeadline - Date().timeIntervalSince(since)
                 timeout = Self.sooner(timeout, Self.milliseconds(left))
             }
+            // A leased fan hold is the one fan hold that ends by itself, so it is the one that wakes the loop.
+            timeout = Self.applyingLease(timeout, wake: leaseWakeMilliseconds())
             if lineWaiting { timeout = 0 }
 
             guard poll(&fds, nfds_t(fds.count), timeout) >= 0 || errno == EINTR else { break }
@@ -980,6 +982,7 @@ public final class FanHelperServer {
             // On every wake, not only the timed ones: a busy client must not be
             // able to starve the floor check.
             watchDischarge()
+            expireLeaseIfDue()
         }
         shutdownSocket()
     }
@@ -989,7 +992,7 @@ public final class FanHelperServer {
     }
 
     /// The earlier of two poll timeouts, where -1 is "no timeout".
-    private static func sooner(_ a: Int32, _ b: Int32) -> Int32 {
+    fileprivate static func sooner(_ a: Int32, _ b: Int32) -> Int32 {
         a < 0 ? b : min(a, b)
     }
 
@@ -1372,9 +1375,17 @@ public final class FanHelperServer {
                             fanCount: hardware.controllableFanCount(),
                             version: FanDaemon.protocolVersion)
         case .command(.setTarget(let target)):
+            // A manual hold has no lease: whoever moved the slider is there to hold it.
+            leaseDeadline = nil
             return set(target)
         case .command(.releaseAll):
+            leaseDeadline = nil
             return release()
+        case .command(.setLeasedTarget(let target, let leaseSeconds)):
+            return setLeased(target, leaseSeconds: leaseSeconds)
+        case .command(.releaseFans):
+            leaseDeadline = nil
+            return releaseFans()
         case .command(.setChargeLimit(let percent)):
             return setChargeLimit(percent)
         case .command(.discharge(let target)):
@@ -1936,7 +1947,9 @@ public final class FanHelperServer {
         }
     }
 
-    private func set(_ target: FanTarget) -> FanReply {
+    /// `allowStop` is only for the curve's leased targets: 0 rpm then STOPS the fan (forced mode, target 0). Everywhere
+    /// else a target is clamped to the fan's own minimum, so a slider or a plain command can never stop a fan.
+    private func set(_ target: FanTarget, allowStop: Bool = false) -> FanReply {
         // Bounded before the index reaches a key name. FanPolicy would refuse an
         // absent fan anyway, but an unbounded index is how a request turns into
         // an arbitrary four-character SMC key.
@@ -1946,7 +1959,15 @@ public final class FanHelperServer {
         // Re-clamped HERE, against limits read fresh from the hardware. The app
         // clamps too, but a privileged process that trusts its client's
         // arithmetic is not actually a boundary.
-        switch FanPolicy.resolve(rpm: target.rpm, limits: hardware.limits(index: target.index)) {
+        let limits = hardware.limits(index: target.index)
+        // A stop is judged on the fan's limits being sane (the same test a minimum is), then written as 0.
+        let resolved: Result<Double, FanPolicy.Rejection>
+        if allowStop, target.rpm == 0 {
+            resolved = FanPolicy.resolve(rpm: limits?.minRPM ?? 0, limits: limits).map { _ in 0 }
+        } else {
+            resolved = FanPolicy.resolve(rpm: target.rpm, limits: limits)
+        }
+        switch resolved {
         case .failure(let why):
             return FanReply(ok: false, message: "refused: \(why)")
         case .success(let safe):
@@ -2048,7 +2069,8 @@ public final class FanHelperServer {
             log("set F\(target.index)md = \(SMCFanMode.forced), "
                 + "F\(target.index)Tg = \(safe) (read back \(readBack))")
             return FanReply(ok: true,
-                            message: "fan \(target.index + 1) set to \(Int(safe)) rpm")
+                            message: safe == 0 ? "fan \(target.index + 1) stopped"
+                                               : "fan \(target.index + 1) set to \(Int(safe)) rpm")
         }
     }
 
@@ -2081,6 +2103,55 @@ public final class FanHelperServer {
         return modeHeld && targetHeld
     }
 
+    // ── The fan curve's lease ───────────────────────────────────────────────
+
+    /// The least and most a leased target may ask to be held for. Outside this it is refused with nothing written.
+    public static let minLeaseSeconds: TimeInterval = 2
+    public static let maxLeaseSeconds: TimeInterval = 60
+
+    /// When the fans are handed back unless a leased target arrives first; nil when no leased hold is outstanding.
+    /// The loop wakes for it only while it is set, so an idle helper, or one holding a fan for a slider, still has
+    /// no timed wake. Loop thread only.
+    private(set) var leaseDeadline: Date?
+
+    private func setLeased(_ target: FanTarget, leaseSeconds: Double) -> FanReply {
+        guard leaseSeconds.isFinite,
+              leaseSeconds >= Self.minLeaseSeconds, leaseSeconds <= Self.maxLeaseSeconds else {
+            return FanReply(ok: false, message: "refused: a lease must be "
+                            + "\(Int(Self.minLeaseSeconds))–\(Int(Self.maxLeaseSeconds)) seconds")
+        }
+        let reply = set(target, allowStop: true)
+        if reply.ok { leaseDeadline = now().addingTimeInterval(leaseSeconds) }
+        return reply
+    }
+
+    /// Milliseconds until the lease ends, for the loop's poll timeout; -1 when there is no lease.
+    func leaseWakeMilliseconds() -> Int32 {
+        guard let leaseDeadline else { return -1 }
+        return Self.milliseconds(leaseDeadline.timeIntervalSince(now()))
+    }
+
+    /// The poll timeout with the lease's wake folded in. `wake` is -1 when there is no lease, which must leave the
+    /// timeout as it was: `sooner` reads only its first argument's -1 as "none", so handing it a -1 second argument
+    /// would turn every timed wake (idle exit, the discharge floor watch, a half-sent line) into "wait for ever".
+    static func applyingLease(_ timeout: Int32, wake: Int32) -> Int32 {
+        wake < 0 ? timeout : sooner(timeout, wake)
+    }
+
+    /// How soon a release that failed is tried again.
+    static let leaseRetrySeconds: TimeInterval = 5
+
+    /// The lease ran out: the client stopped renewing it (frozen, or gone without the socket closing). Hands back the
+    /// fans only: a frozen Anode must not end a Hard Drain, drop a Ready By plan or undo Low Power Mode.
+    func expireLeaseIfDue() {
+        guard let leaseDeadline, now() >= leaseDeadline else { return }
+        self.leaseDeadline = nil
+        let reply = releaseFans()
+        log("fan lease ended with no renewal — \(reply.message)")
+        // A fan that would not let go is still held, with nobody left to ask again: try again shortly.
+        if !reply.ok { self.leaseDeadline = now().addingTimeInterval(Self.leaseRetrySeconds) }
+    }
+
     /// Hand back everything this helper holds: the charger, then the fans.
     ///
     /// The one release path — `releaseAll`, the dead man's switch in
@@ -2102,6 +2173,7 @@ public final class FanHelperServer {
     }
 
     private func releaseFans() -> FanReply {
+        leaseDeadline = nil
         // The default mode writes NOTHING, so a helper that was started and never
         // used must leave a machine it has not touched — including on the way
         // out. Releasing unconditionally here would write a target to a fan

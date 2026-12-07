@@ -263,9 +263,16 @@ final class HelperOfferTests: XCTestCase {
             let body = try XCTUnwrap(texts.first { $0.stringValue == made.informativeText })
             XCTAssertEqual(title.frame.minX, plainIcon.frame.minX, accuracy: 0.5, "\(origin): the title does not begin where the logo did")
             XCTAssertEqual(body.frame.minX, plainIcon.frame.minX, accuracy: 0.5, "\(origin)")
-            XCTAssertEqual(body.frame.width, plainText.frame.width + (plainText.frame.minX - plainIcon.frame.minX), accuracy: 0.5,
+            // Its right edge is as far from the dialog's edge as the plain alert's text is from its own: the width gained by
+            // an accessory (the disclosure box is wider than the plain alert) goes to the text as well.
+            XCTAssertEqual(content.bounds.maxX - body.frame.maxX, plainContent.bounds.maxX - plainText.frame.maxX, accuracy: 0.5,
                            "\(origin): the text did not take the logo's column")
-            XCTAssertLessThanOrEqual(made.window.frame.height, plain.window.frame.height + 0.5, "\(origin): it grew")
+            // The plain alert has no accessory; the one with the disclosure box and the command is taller by exactly that.
+            let extra = (made.accessoryView?.frame.height ?? 0) + 20
+            XCTAssertLessThanOrEqual(made.window.frame.height, plain.window.frame.height + extra + 0.5, "\(origin): it grew")
+            if let screen = NSScreen.screens.map(\.visibleFrame.height).min() {
+                XCTAssertLessThan(made.window.frame.height, screen, "\(origin): taller than the screen, so its buttons are off it")
+            }
             XCTAssertLessThanOrEqual(body.frame.maxX, content.bounds.maxX, "\(origin): the text runs off the dialog")
             // Nothing that was in the alert went missing, and the buttons are where they were.
             XCTAssertEqual(made.buttons.map(\.title), plain.buttons.map(\.title))

@@ -385,6 +385,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
                                          limitInForce: chargeLimitInForce, liftedAtLaunch: chargeLiftedAtLaunch,
                                          watchdog: LiveChargeWatchdog(), hardDrain: LiveHardDrain())
         ChargeController.current = chargeControl
+        // A fan curve the person left on starts again by itself, with no prompt, once the helper answers. Never in the
+        // sandboxed test copy, which must not reach the real helper or fans.
+        if !AppSandbox.isOn { FanCurveHost.shared.startIfChosen() }
         // The local API: programs on this Mac read Anode's readings and change a short list. The socket always, the web address
         // when the person has turned it on, neither in the ./test.sh --full copy.
         let apiBackend = LiveLocalAPIBackend(
@@ -3063,6 +3066,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         batteryMenu?.stop()
         MenuBarHold.shared.endAll()   // an auto-hiding menu bar held down under an open menu is let go (the window server keeps it otherwise)
         RunTrace.cleanExit()
+        // The fan curve hands the fans back and lets go of the helper; the person's choice is kept for the next launch.
+        FanCurveHost.shared.suspendForQuit()
+        // Let go of the curve's claim on the socket here, on the main thread: its own release is queued for the main
+        // thread and would never run during a quit, which would keep the socket open until the process ends.
+        HelperConnection.shared.release(.fanCurve)
         fansPane.teardown()
         // Puts macOS's own charge settings back (the limit is in force only while Anode runs: an Anode that breaks
         // leaves the battery released, not held), stopping a discharge first, and lets go of the helper link; the

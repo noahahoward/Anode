@@ -100,7 +100,7 @@ final class AdminNoticeTests: XCTestCase {
             XCTAssertTrue(HelperOfferNotice.text(kind).contains(HelperVocabulary.auditNote))
         }
         for origin in [FanControlPanel.InstallOrigin.fansTab, .chargeControl, .ultraLowPower] {
-            let body = FanControlPanel.installAlert(helper: "/x", origin: origin).informativeText
+            let body = FanControlPanel.disclosureText(of: FanControlPanel.installAlert(helper: "/x", origin: origin))
             XCTAssertTrue(body.contains(HelperVocabulary.auditNote), "\(origin): \(body)")
         }
     }

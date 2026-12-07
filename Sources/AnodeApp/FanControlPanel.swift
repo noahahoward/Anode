@@ -126,6 +126,9 @@ final class FanControlPanel: NSView {
     /// every render, so it is cached and refreshed on the ticks that could have
     /// changed it. `daemonVersion` comes from the helper's answer to `hello`.
     private var installed = FanDaemon.isInstalled()
+    /// Whether the helper is installed, read on every tick. A var only so a test can answer without looking at the
+    /// machine it runs on.
+    var helperInstalledCheck: () -> Bool = { FanDaemon.isInstalled() }
     private var daemonVersion: Int?
     /// True while a system authorisation dialog is up, so a second press cannot
     /// stack two of them.
@@ -161,6 +164,29 @@ final class FanControlPanel: NSView {
     private let buttonRow = NSStackView()
     /// Shown only on a machine where one knob could drive every fan.
     private let syncToggle = NSButton()
+    /// The fan curve: its owner, and the block under the sliders that switches it on and draws it.
+    private let curveHost: FanCurveHost
+    private let curveBlock = NSStackView()
+    private let curveToggle = NSButton()
+    private let curveStatus = NSTextField(wrappingLabelWithString: "")
+    private let curveSensorPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let curveReset = NSButton()
+    /// Right under the curve's status line, and shown only when the helper is too old to drive the curve: the status
+    /// line says to update it, and the button that does it has to be where that sentence is.
+    private let curveUpdateButton = NSButton()
+    /// Is the helper on disk a different build from the one inside this app? Read once (it may hash two 6 MB files) and
+    /// again after an install, not on every redraw.
+    private var helperBuildIsStale: Bool {
+        if let cached = helperBuildIsStaleCache { return cached }
+        let matches = helperBuildMatches?() ?? FanDaemon.installedBuildMatchesBundle(bundled: bundledHelperURL())
+        let stale = installed && matches == false
+        helperBuildIsStaleCache = stale
+        return stale
+    }
+    private var helperBuildIsStaleCache: Bool?
+    /// For tests: stands in for comparing the helper on disk with the one in the app (true: the same build).
+    var helperBuildMatches: (() -> Bool?)? { didSet { helperBuildIsStaleCache = nil } }
+    private let curveEditor = FanCurveEditorView()
     private var sliders: [Int: GaugeSlider] = [:]
     private var valueLabels: [Int: NSTextField] = [:]
     private var boostButtons: [Int: NSButton] = [:]
@@ -168,8 +194,10 @@ final class FanControlPanel: NSView {
 
     /// `settings`, `link`, `installSteps` and `helperUninstalled` are the app's own except in tests.
     init(frame: NSRect, settings: Settings, link: HelperConnection, installSteps: InstallSteps = .real,
-         helperUninstalled: @escaping () -> Void = { ChargeController.current?.helperUninstalled() }) {
+         helperUninstalled: @escaping () -> Void = { ChargeController.current?.helperUninstalled() },
+         curve: FanCurveHost? = nil) {
         self.settings = settings
+        self.curveHost = curve ?? (settings === Settings.shared ? FanCurveHost.shared : FanCurveHost(settings: settings))
         self.link = link
         self.installSteps = installSteps
         self.helperUninstalled = helperUninstalled
@@ -205,7 +233,7 @@ final class FanControlPanel: NSView {
         // terminal, and a strip still offering "Uninstall" for a daemon that is
         // gone would be the one place a user could not see it. Skipped while a
         // dialog is up, where the answer is about to arrive anyway.
-        if !elevating { installed = FanDaemon.isInstalled() }
+        if !elevating { installed = helperInstalledCheck() }
         noticeResets()
         upkeep()
         render()
@@ -379,6 +407,7 @@ final class FanControlPanel: NSView {
             pendingWish.removeAll()
             guard agreed else { return render() }
         }
+        curveStepsAside()
         perform(session.apply(g))
     }
 
@@ -390,7 +419,7 @@ final class FanControlPanel: NSView {
     func hardwareViewFan(index: Int, rpm: Double?, fans current: [FanInfo]) {
         // This strip's own copies of these answers are refreshed on its tab's ticks only.
         session.enabled = settings.fanControlEnabled
-        installed = FanDaemon.isInstalled()
+        installed = helperInstalledCheck()
         guard let rpm else { return gesture(.release) }
         guard let fan = current.first(where: { $0.index == index }) else { return }
         gesture(.setSpeed(index: index, rpm: rpm, limits: FanPolicy.Limits(minRPM: fan.minRPM, maxRPM: fan.maxRPM)))
@@ -426,6 +455,7 @@ final class FanControlPanel: NSView {
         }
         settings.fanControlEnabled = true
         session.enabled = true
+        curveHost.retry()
         return true
     }
 
@@ -549,6 +579,8 @@ final class FanControlPanel: NSView {
     }
 
     @objc private func disableTapped() {
+        // Fan control off is the curve off too: it has nothing to drive.
+        curveHost.disable()
         // Release before disconnecting rather than relying on the dead man's
         // switch: the user asked for this one, so it should be reported.
         perform(session.apply(.release))
@@ -681,21 +713,28 @@ final class FanControlPanel: NSView {
         guard !elevating else { return tell(Self.authorisationOnScreenText) }
         guard let helper = installSteps.bundledHelper() else { return tell(Self.notBundledInstallText) }
         guard installSteps.confirm(helper, origin) else { return }
+        // Replacing a helper that was already there is an update, not a first install: it must not change whether fan
+        // control is on.
+        let replacing = installed
         let done = Self.installedText(from: origin)
         elevate(command: FanElevation.installCommand(helper: helper, ownerUID: getuid()),
                 prompt: FanElevation.installPrompt,
                 waiting: Self.waitingText,
                 done: done,
                 report: report,
-                onSuccess: { panel in panel.installSucceeded(from: origin) })
+                onSuccess: { panel in panel.installSucceeded(from: origin, replacing: replacing) })
     }
 
     /// What a finished install does besides installing. Internal for the tests.
     ///
     /// From Charge Control, nothing: that install was asked for to set limits and discharge, and fan control stays
     /// as it was.
-    func installSucceeded(from origin: InstallOrigin) {
-        guard origin == .fansTab else { return }
+    ///
+    /// An update (`replacing`: a helper was already installed) changes nothing about fan control either way.
+    func installSucceeded(from origin: InstallOrigin, replacing: Bool = false) {
+        // A curve that was waiting for the helper (missing, or too old) looks again, whoever installed it.
+        defer { helperBuildIsStaleCache = nil; curveHost.retry(); render() }
+        guard origin == .fansTab, !replacing else { return }
         // From this strip, installing IS the request for fan control. Nobody
         // authorises a root helper for a feature they then want left off, and
         // leaving it off here was a dead end: the strip said "Fan control is
@@ -815,20 +854,24 @@ final class FanControlPanel: NSView {
         // From Charge Control it is the same helper, asked for something other than fans; the body below lists
         // everything it can do.
         alert.messageText = "Install the Anode helper?"
-        // In PowerKit so a test holds it to the helper's whole vocabulary — the
-        // installed helper also sets the charge limit and cuts the charger.
-        alert.informativeText = FanElevation.installDisclosure
-        let command = NSTextField(
-            labelWithString: FanElevation.installCommand(helper: helper, ownerUID: getuid()))
-        command.font = Palette.Font.mono(11)
-        command.isSelectable = true
-        command.lineBreakMode = .byTruncatingMiddle
-        command.frame = NSRect(x: 0, y: 0, width: 460, height: 18)
-        alert.accessoryView = command
+        // The whole disclosure is long (it names everything the helper can do), and as the alert's own text it made the
+        // dialog taller than a laptop screen, with Install and Cancel below the edge. So it is read in a box that
+        // scrolls, above the command, and the line here says where to look. Still all of it, still before the
+        // password: `disclosureText(of:)` is what the tests read.
+        alert.informativeText = "This installs the Anode helper, which then runs as root. Read what that means below, "
+                              + "then choose Install; macOS asks for your password once."
+        alert.accessoryView = DisclosureAccessory(
+            disclosure: FanElevation.installDisclosure,   // In PowerKit so a test holds it to the helper's whole vocabulary.
+            command: FanElevation.installCommand(helper: helper, ownerUID: getuid()))
         alert.addButton(withTitle: "Install")
         alert.addButton(withTitle: "Cancel")
         AlertWithoutIcon.apply(to: alert)
         return alert
+    }
+
+    /// Everything the person is told before installing: the alert's own line and the disclosure in its box. For tests.
+    static func disclosureText(of alert: NSAlert) -> String {
+        alert.informativeText + "\n" + ((alert.accessoryView as? DisclosureAccessory)?.disclosure ?? "")
     }
 
     // ── Rendering ───────────────────────────────────────────────────────────
@@ -852,7 +895,8 @@ final class FanControlPanel: NSView {
         // fan's speed above this strip, so the rows were carrying no reading that
         // is lost by removing them. What is left in this state is a sentence
         // saying macOS is in charge and the button that changes that.
-        rebuildFanRows(installed ? fans : [])
+        // While the curve is on it owns the fans, and the manual sliders are not shown: one at a time.
+        rebuildFanRows(installed && curveHost.controller == nil ? fans : [])
 
         switch session.mode {
         case .off:
@@ -971,6 +1015,19 @@ final class FanControlPanel: NSView {
                             ("Turn Off", #selector(disableTapped))])
             }
         }
+
+        if curveHost.controller != nil {
+            statusLabel.stringValue = curveHost.state.isHolding
+                ? "The fan curve is in charge. Take a slider in the Hardware tab, or switch the curve off, to go manual."
+                : curveHost.state.words
+            hintField.stringValue = ""
+            if case .unavailable(.helperTooOld) = curveHost.state {
+                setButtons([("Update Anode Helper…", #selector(installTapped))], offeringInstall: false)
+            } else {
+                setButtons([])
+            }
+        }
+        renderCurve(usable: usable)
 
         if let note, !note.isEmpty { hintField.stringValue = note }
         statusLabel.textColor = Palette.text
@@ -1226,6 +1283,7 @@ final class FanControlPanel: NSView {
         let agreed = ensureFanControlIsOn()
         pendingWish.removeAll()
         guard agreed else { return render() }
+        curveStepsAside()
         for f in usable { perform(session.apply(make(f))) }
     }
 
@@ -1335,7 +1393,8 @@ final class FanControlPanel: NSView {
         stack.alignment = .leading
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [statusLabel, hintField, syncToggle, fanRows, buttonRow] as [NSView] {
+        buildCurveBlock()
+        for v in [statusLabel, hintField, syncToggle, fanRows, buttonRow, curveBlock] as [NSView] {
             stack.addArrangedSubview(v)
         }
         addSubview(stack)
@@ -1346,7 +1405,168 @@ final class FanControlPanel: NSView {
             fanRows.widthAnchor.constraint(equalTo: stack.widthAnchor),
             buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             statusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            curveBlock.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
+    }
+
+    // ── The fan curve ───────────────────────────────────────────────────────
+
+    private func buildCurveBlock() {
+        curveToggle.setButtonType(.switch)
+        curveToggle.title = "Follow a temperature curve"
+        curveToggle.font = Palette.Font.sans(11.5)
+        curveToggle.target = self
+        curveToggle.action = #selector(curveToggled)
+        curveToggle.toolTip = "The fans follow the line you draw, from the hottest part of the chip. "
+                            + "If Anode quits, freezes or cannot read the temperature, macOS takes the fans back."
+
+        curveStatus.font = Palette.Font.sans(11)
+        curveStatus.textColor = Palette.dim
+        curveStatus.maximumNumberOfLines = 3
+
+        for sensor in FanCurveSensor.allCases { curveSensorPopup.addItem(withTitle: sensor.title) }
+        curveSensorPopup.controlSize = .small
+        curveSensorPopup.font = Palette.Font.sans(11)
+        curveSensorPopup.target = self
+        curveSensorPopup.action = #selector(curveSensorChosen)
+
+        curveReset.title = "Reset Curve"
+        curveReset.bezelStyle = .rounded
+        curveReset.controlSize = .small
+        curveReset.font = Palette.Font.sans(11)
+        curveReset.target = self
+        curveReset.action = #selector(curveResetTapped)
+
+        curveUpdateButton.title = "Update Anode Helper…"
+        curveUpdateButton.bezelStyle = .rounded
+        curveUpdateButton.controlSize = .small
+        curveUpdateButton.font = Palette.Font.sans(11)
+        curveUpdateButton.target = self
+        curveUpdateButton.action = #selector(installTapped)
+        curveUpdateButton.isHidden = true
+
+        let followLabel = NSTextField(labelWithString: "Follow:")
+        followLabel.font = Palette.Font.sans(11)
+        followLabel.textColor = Palette.dim
+        let row = NSStackView(views: [followLabel, curveSensorPopup, NSView(), curveReset])
+        row.orientation = .horizontal
+        row.spacing = 8
+
+        curveEditor.translatesAutoresizingMaskIntoConstraints = false
+        curveEditor.onChange = { [weak self] new in
+            guard let self else { return }
+            self.settings.fanCurve = new
+            self.curveHost.controller?.settingsChanged()
+        }
+
+        curveBlock.orientation = .vertical
+        curveBlock.alignment = .leading
+        curveBlock.spacing = 6
+        for v in [curveToggle, curveStatus, curveUpdateButton, row, curveEditor] as [NSView] { curveBlock.addArrangedSubview(v) }
+        NSLayoutConstraint.activate([
+            row.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
+            curveStatus.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
+            curveEditor.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
+            curveEditor.heightAnchor.constraint(equalToConstant: 150),
+        ])
+        curveHost.onStateChange = { [weak self] in self?.render() }
+    }
+
+    /// For tests: is the curve's block hidden (no helper, or no fan to drive)?
+    var curveBlockIsHidden: Bool { curveBlock.isHidden }
+    /// For tests: is the Update Anode Helper button under the curve's status line showing?
+    var curveUpdateButtonIsHidden: Bool { curveUpdateButton.isHidden }
+    /// For tests: the person's click on the curve switch.
+    func setCurve(on: Bool) {
+        curveToggle.state = on ? .on : .off
+        curveToggled()
+    }
+
+    @objc private func curveToggled() {
+        if curveToggle.state == .on {
+            // The curve needs the helper that ships with this Anode. Not switched on, and nothing started, until it is
+            // updated: the status line says so, in red, with the button beside it.
+            if helperBuildIsStale {
+                curveToggle.state = .off
+                say("Update the Anode helper first: the curve needs the one that comes with this version.")
+                return render()
+            }
+            guard installed, ensureFanControlIsOn() else {
+                curveToggle.state = .off
+                return render()
+            }
+            // Whatever the sliders held is handed back first, for real: if the curve then cannot take over (no sensor
+            // yet, an old helper) a manual hold must not be left behind with nobody to renew or end it. Fans only
+            // where the helper knows how; the old way, which also reconnects a cut charger, where it does not.
+            if session.isDriving {
+                if case .connected(_, let v) = link.status, HelperConnection.speaksFanLease(version: v) {
+                    link.send(.releaseFans) { _ in }
+                    session.completed(.releaseFans, ok: true)
+                } else {
+                    perform(session.apply(.release))
+                }
+            }
+            say(nil)
+            curveHost.enable()
+        } else {
+            curveHost.disable()
+            say("The fan curve is off. macOS is deciding.")
+        }
+        render()
+    }
+
+    @objc private func curveSensorChosen() {
+        let all = FanCurveSensor.allCases
+        let i = curveSensorPopup.indexOfSelectedItem
+        guard all.indices.contains(i) else { return }
+        settings.fanCurveSensor = all[i]
+        curveHost.controller?.settingsChanged()
+    }
+
+    @objc private func curveResetTapped() {
+        settings.fanCurve = .standard
+        curveHost.controller?.settingsChanged()
+        render()
+    }
+
+    /// A manual fan write is about to happen: the curve, if it is running, steps aside first.
+    private func curveStepsAside() {
+        guard curveHost.controller != nil else { return }
+        curveHost.noteManualWrite()
+        say("The fan curve was turned off because you took manual control.")
+    }
+
+    private func renderCurve(usable: [FanInfo]) {
+        let visible = installed && !usable.isEmpty
+        curveBlock.isHidden = !visible
+        guard visible else { return }
+        let on = curveHost.controller != nil
+        let limit = ChipThermalLimits.fullSpeedByC(chip: FanCurveHost.chipName)
+        curveToggle.state = on ? .on : .off
+        curveStatus.stringValue = on ? curveHost.state.words
+            : "Fans follow a temperature curve you draw. While this is off, macOS decides."
+        // A curve that cannot work says so loudly and offers the fix beside it, not in dim grey with the fix elsewhere.
+        var cannotWork = false, needsUpdate = false
+        if on, case .unavailable(let why) = curveHost.state { cannotWork = true; needsUpdate = (why == .helperTooOld) }
+        // Even with the curve off: a root helper left over from an older build is the one thing that would stop it
+        // working, and this is the only place the way to replace it is offered.
+        if !on && helperBuildIsStale {
+            needsUpdate = true; cannotWork = true
+            curveStatus.stringValue = "The installed Anode helper is from an older build of Anode. "
+                                    + "Update it (one password) before using the curve."
+        }
+        curveUpdateButton.isHidden = !needsUpdate
+        curveStatus.textColor = cannotWork ? Palette.critical : Palette.dim
+        curveEditor.limitC = limit
+        curveEditor.curve = settings.fanCurve.conformed(limitC: limit)
+        curveEditor.fanRPM = usable.first.map { (min: $0.minRPM, max: $0.maxRPM) }
+        if on, let t = curveHost.controller?.followedTemperatureC, case .running(let percent) = curveHost.state {
+            curveEditor.live = (t, percent)
+        } else {
+            curveEditor.live = nil
+        }
+        if let i = FanCurveSensor.allCases.firstIndex(of: settings.fanCurveSensor),
+           curveSensorPopup.indexOfSelectedItem != i { curveSensorPopup.selectItem(at: i) }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1531,4 +1751,40 @@ enum FanHelperLaunch {
         p.waitUntilExit()
         return p.terminationStatus
     }
+}
+
+
+/// The install dialog's long text in a box that scrolls, and under it the exact command that will run as root.
+final class DisclosureAccessory: NSView {
+    let disclosure: String
+    static let width: CGFloat = 460, boxHeight: CGFloat = 260, commandHeight: CGFloat = 18, gap: CGFloat = 8
+
+    init(disclosure: String, command: String) {
+        self.disclosure = disclosure
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.width,
+                                 height: Self.boxHeight + Self.gap + Self.commandHeight))
+        let commandField = NSTextField(labelWithString: command)
+        commandField.font = Palette.Font.mono(11)
+        commandField.isSelectable = true
+        commandField.lineBreakMode = .byTruncatingMiddle
+        commandField.frame = NSRect(x: 0, y: 0, width: Self.width, height: Self.commandHeight)
+
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: Self.commandHeight + Self.gap, width: Self.width, height: Self.boxHeight)
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        if let text = scroll.documentView as? NSTextView {
+            text.string = disclosure
+            text.isEditable = false
+            text.isSelectable = true
+            text.font = .systemFont(ofSize: 12)
+            text.textColor = NSColor.textColor   // follows the alert's own appearance, as the alert's text does
+            text.drawsBackground = false
+            text.textContainerInset = NSSize(width: 6, height: 6)
+        }
+        addSubview(scroll)
+        addSubview(commandField)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
 }

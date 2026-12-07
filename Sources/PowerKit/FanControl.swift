@@ -50,6 +50,16 @@ public struct FanTarget: Codable, Equatable {
 public enum FanCommand: Codable, Equatable {
     case setTarget(FanTarget)
     case releaseAll
+    /// Protocol 6. Set a fan target for the fan curve, on a lease: the helper hands the fans back by itself, fans only,
+    /// when `leaseSeconds` (2…60) pass without a new leased target. This covers a client that froze with its
+    /// connection still open, which the helper would otherwise hold a fan for indefinitely. A new command and not a
+    /// field on `setTarget` on purpose: a helper that speaks less closes the connection on a command it does not
+    /// know, which hands the fans back, where an extra field would be accepted and its lease dropped without a word.
+    /// A plain `setTarget` (the manual slider) clears the lease.
+    case setLeasedTarget(FanTarget, leaseSeconds: Double)
+    /// Protocol 6. Hand back the fans only, leaving a discharge, a Ready By plan and Low Power Mode as they are.
+    /// `releaseAll` also reconnects the charger, which would end a Hard Drain.
+    case releaseFans
     /// macOS's own Charge Limit, 20…100. Left in place when the app goes away:
     /// it is the OS's setting, not something this helper holds.
     case setChargeLimit(Int)
@@ -427,7 +437,10 @@ public struct FanSession: Equatable {
             // A refusal means the helper is gone or said no; either way the strip
             // has to stop claiming the fan is where the knob is.
             if !ok { held[t.index] = nil }
-        case .releaseAll:
+        case .setLeasedTarget(let t, _):
+            // The fan curve's, not this strip's: it tracks nothing, but a refusal still means "not held".
+            if !ok { held[t.index] = nil }
+        case .releaseAll, .releaseFans:
             if ok { held.removeAll() }
         case .setChargeLimit, .discharge, .stopDischarge, .scheduleChargeLimit, .cancelScheduledChargeLimit,
              .enterLowPowerMode, .restorePowerMode, .powerModeResult:

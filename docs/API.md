@@ -75,7 +75,7 @@ gives the limit as set and the one in force. A Keep Awake started this way never
 remembers.
 
 **Always Stay Awake cannot be started, changed or ended through the API** (`400 not_offered`): it needs administrator rights, and
-nothing here uses them. Fan control, Hard Drain and the Beta Features' own switches are not available either.
+nothing here uses them. Fan control (and the fan curve), Hard Drain and the Beta Features' own switches are not available either.
 
 Every change and every refusal is written to `api.log` beside Anode's other logs, with the name of the calling program.
 
