@@ -131,13 +131,15 @@ public final class Settings {
         /// settings, and whether the web address for developers is on. Reading needs neither.
         public static let localAPIChangesAllowed = "localAPIChangesAllowed"
         public static let localAPIWebEnabled = "localAPIWebEnabled"
-        /// Fan curves (Fans tab): whether the temperature-to-speed curve drives the fans, the curve's points (JSON text),
-        /// and which temperature it follows.
-        public static let fanCurveEnabled = "fanCurveEnabled"
-        /// Fan control was off and switching the curve on turned it on, so switching the curve off turns it off again.
+        /// Holding a temperature (Fans tab): whether it drives the fans, and which temperature it follows. The stored name
+        /// is new on purpose: 1.34 stored "the drawn curve is on" under the old one, and an update must not start a hold
+        /// the person never set up.
+        public static let fanCurveEnabled = "fanHoldEnabled"
+        /// Fan control was off and switching the hold on turned it on, so switching the hold off turns it off again.
         public static let fanCurveStartedFanControl = "fanCurveStartedFanControl"
-        public static let fanCurvePoints = "fanCurvePoints"
         public static let fanCurveSensor = "fanCurveSensor"
+        /// The temperature to hold, how hard, and the temperature the fans are at full speed by.
+        public static let fanHold = "fanHold"
         /// Wildcard — an observer registered on this key fires for every change.
         public static let any = "*"
     }
@@ -322,8 +324,8 @@ public final class Settings {
         /// OFF: the curve writes to the fans, so the person turns it on. An update never changes it.
         static let fanCurveEnabled = false
         static let fanCurveStartedFanControl = false
-        static let fanCurve = FanCurve.standard
         static let fanCurveSensor = FanCurveSensor.hottestDie
+        static let fanHold = FanHold.standard
         /// Matches what the status item shows today: smoothed drain + runtime.
         // Must be real, currently-registered metric IDs. Stale ones are invisible
         // in the picker and get preserved forever as "unknown" bindings.
@@ -461,8 +463,8 @@ public final class Settings {
         var localAPIWebEnabled: Bool
         var fanCurveEnabled: Bool
         var fanCurveStartedFanControl: Bool
-        var fanCurve: FanCurve
         var fanCurveSensor: FanCurveSensor
+        var fanHold: FanHold
     }
     private var snapshot: Values
     private var defaultsObserver: NSObjectProtocol?
@@ -1418,18 +1420,7 @@ public final class Settings {
                         Default.fanCurveStartedFanControl) }
     }
 
-    /// The curve's points, stored as JSON text. Text that is not a curve reads as the standard curve; a curve that
-    /// breaks the rules is made safe by whoever runs it (`FanCurve.conformed`), because only they know the chip.
-    public var fanCurve: FanCurve {
-        get { Settings.readFanCurve(defaults) }
-        set {
-            guard newValue != fanCurve, let text = Settings.encodeFanCurve(newValue) else { return }
-            defaults.set(text, forKey: Settings.storageKey(Key.fanCurvePoints))
-            reconcile()
-        }
-    }
-
-    /// Which temperature the curve follows.
+    /// Which temperature the hold follows.
     public var fanCurveSensor: FanCurveSensor {
         get { Settings.readFanCurveSensor(defaults) }
         set {
@@ -1439,16 +1430,23 @@ public final class Settings {
         }
     }
 
-    private static func readFanCurve(_ d: UserDefaults) -> FanCurve {
-        guard let text = d.string(forKey: storageKey(Key.fanCurvePoints)),
-              let data = text.data(using: .utf8),
-              let curve = try? JSONDecoder().decode(FanCurve.self, from: data) else { return Default.fanCurve }
-        return curve
+    /// The temperature to hold, how hard, and the maximum (stored as JSON text).
+    public var fanHold: FanHold {
+        get { Settings.readFanHold(defaults) }
+        set {
+            guard newValue != fanHold, let data = try? JSONEncoder().encode(newValue),
+                  let text = String(data: data, encoding: .utf8) else { return }
+            defaults.set(text, forKey: Settings.storageKey(Key.fanHold))
+            reconcile()
+        }
     }
 
-    private static func encodeFanCurve(_ curve: FanCurve) -> String? {
-        guard let data = try? JSONEncoder().encode(curve) else { return nil }
-        return String(data: data, encoding: .utf8)
+    private static func readFanHold(_ d: UserDefaults) -> FanHold {
+        guard let text = d.string(forKey: storageKey(Key.fanHold)),
+              let data = text.data(using: .utf8),
+              let hold = try? JSONDecoder().decode(FanHold.self, from: data) else { return Default.fanHold }
+        // Decoding does not go through `init`, so a stored value is made sane again here.
+        return FanHold(targetC: hold.targetC, aggressiveness: hold.aggressiveness, maxC: hold.maxC)
     }
 
     private static func readFanCurveSensor(_ d: UserDefaults) -> FanCurveSensor {
@@ -1738,8 +1736,8 @@ public final class Settings {
         if old.localAPIWebEnabled != now.localAPIWebEnabled { notify(Key.localAPIWebEnabled) }
         if old.fanCurveEnabled != now.fanCurveEnabled { notify(Key.fanCurveEnabled) }
         if old.fanCurveStartedFanControl != now.fanCurveStartedFanControl { notify(Key.fanCurveStartedFanControl) }
-        if old.fanCurve != now.fanCurve { notify(Key.fanCurvePoints) }
         if old.fanCurveSensor != now.fanCurveSensor { notify(Key.fanCurveSensor) }
+        if old.fanHold != now.fanHold { notify(Key.fanHold) }
     }
 
     // ── Plumbing ────────────────────────────────────────────────────────────
@@ -2004,8 +2002,8 @@ public final class Settings {
                localAPIWebEnabled: readBool(d, Key.localAPIWebEnabled, Default.localAPIWebEnabled),
                fanCurveEnabled: readBool(d, Key.fanCurveEnabled, Default.fanCurveEnabled),
                fanCurveStartedFanControl: readBool(d, Key.fanCurveStartedFanControl, Default.fanCurveStartedFanControl),
-               fanCurve: readFanCurve(d),
-               fanCurveSensor: readFanCurveSensor(d))
+               fanCurveSensor: readFanCurveSensor(d),
+               fanHold: readFanHold(d))
     }
 }
 

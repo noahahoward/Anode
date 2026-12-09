@@ -1,7 +1,7 @@
 import XCTest
 @testable import PowerKit
 
-/// The words under the Fans tab's curve: each state says one plain thing, and none talks about administrator tools.
+/// The words under the Fans tab's hold: each state says one plain thing, and none talks about administrator tools.
 final class FanCurveStateTests: XCTestCase {
 
     private let all: [FanCurveState] = [
@@ -13,19 +13,21 @@ final class FanCurveStateTests: XCTestCase {
 
     func testEveryStateHasWordsAndNoneMentionsSudoOrRoot() {
         for s in all {
-            XCTAssertFalse(s.words.isEmpty, "\(s)")
-            XCTAssertFalse(s.words.lowercased().contains("sudo"), "\(s)")
-            XCTAssertFalse(s.words.lowercased().contains("root"), "\(s)")
+            XCTAssertFalse(s.words(targetC: 65).isEmpty, "\(s)")
+            XCTAssertFalse(s.words(targetC: 65).lowercased().contains("sudo"), "\(s)")
+            XCTAssertFalse(s.words(targetC: 65).lowercased().contains("root"), "\(s)")
         }
     }
 
     func testRunningRoundsThePercent() {
-        XCTAssertEqual(FanCurveState.running(percent: 61.6).words, "Curve is running: fans at 62% of their range.")
+        XCTAssertEqual(FanCurveState.running(percent: 61.6).words(targetC: 65), "Holding 65 °C: fans at 62% of their range.")
+        XCTAssertEqual(FanCurveState.running(percent: 61.6).words(targetC: 65, chipC: 66.4),
+                       "Holding 65 °C (the chip is at 66 °C): fans at 62% of their range.")
     }
 
     func testZeroPercentSaysTheFansAreStopped() {
-        XCTAssertTrue(FanCurveState.running(percent: 0).words.contains("stopped"))
-        XCTAssertTrue(FanCurveState.running(percent: 1).words.contains("minimum"))
+        XCTAssertTrue(FanCurveState.running(percent: 0).words(targetC: 65).contains("stopped"))
+        XCTAssertTrue(FanCurveState.running(percent: 1).words(targetC: 65).contains("minimum"))
     }
 
     func testOnlyRunningIsHolding() {

@@ -1,5 +1,12 @@
 # Fan curves: fans that follow the temperature, desktop-style
 
+> **Changed 2026-12-08 (1.35.0):** the drawn curve (everything below about the editor, the points, the 65 °C rule, the
+> fall margin and the curve sensor choice's use in it) was removed. What is left is the hold: a target, a maximum (the
+> temperature the fans are at 100% by, the chip's own point by default) and Gentle, Mid or Hard. The hold section near the
+> end is the current design; a hold that starts on a hot chip climbs at no more than 4 points a second for its first
+> minute, and a running fan stops after the chip has been 4 °C under the target for 30 seconds.
+
+
 Status: draft for the owner's approval. Nothing is built.
 
 ## Intent and why
@@ -223,3 +230,31 @@ safety question fixed A.)
 - Exact limiter numbers, the cheapest way to read the hottest die often, the graph editor's drawing details, the wording of
   the strip and the helper notice, and where the Hardware tab shows that a curve is active.
 - Whether the lease belongs on `setTarget` or a new command, as long as the version gating above holds.
+
+
+## Hold a temperature (second mode)
+
+Added after the drawn curve was found to hunt: temperature up, fans up, temperature down, fans down, for ever. A drawn
+line turns every reading straight into a speed, so any steepness near the temperature the chip settles at feeds the
+delay in the loop back into itself. The second mode is a setpoint instead. The person sets a target (50 to 85 °C, whole
+degrees) and how hard to fight for it (Gentle, Mid, Hard), and nothing else.
+
+- The fans come on at the minimum one degree over the target. Within a degree of it nothing moves. The 65 °C rule of the
+  drawn curve does not apply here: the person's target is the rule. macOS thermal pressure still keeps the fans on.
+- Over the target the speed climbs over time, by more each second the further over it is (`riseGain`, at most 20 points a
+  second). There is no jump on a reading and no proportional kick: a hot chip at the start climbs from the speed the fans
+  had (macOS's) over seconds. At full speed it stays there until the chip is back at the target.
+- Under the target the speed drifts down (`fallGain`, at most 100/30 points a second): full speed takes about 30 seconds
+  to come down, as macOS lets the fans go, while activation is fast.
+- Every change is eased (63% of the way in 1.5 s, so about 5 s to arrive), and while it is on its way the loop looks once a
+  second, so the fans move in small steps and not one step per look.
+- A running fan stops when the chip has been 4 °C under the target for 30 seconds, and comes on a degree over it. (It was 20 °C under at first:
+  the fans then ran at their minimum on a chip that was plainly cool, which the person saw as the fans starting early.) A
+  fan cannot go slower than its minimum, so a light load swings slowly between on and off around the target. The 30
+  seconds keep a dip while the fans are still catching up with a load from stopping them, which would restart them.
+- Unchanged: the 95 °C ceiling, full speed by the chip's limit, a lost sensor gives the fans back, the lease, and the
+  looking cadence (5 s until 15 °C under the target, once a second 10 °C over it).
+- Gains (points of the fan range per second per degree, rise / fall): Gentle 0.12 / 0.15, Mid 0.35 / 0.25, Hard 1.0 / 0.5.
+  Chosen on a thermal model with the fans in the loop (heat capacity 15 to 120 J/°C, sensor delay 2 to 8 s, 60 to 150 W,
+  looks every 1 to 5 s): Gentle and Mid never hunted in any of them; Hard never hunted with readings up to 4 s old.
+  `FanHoldTests` runs the same loop.

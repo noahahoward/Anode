@@ -1,6 +1,6 @@
 import Foundation
 
-/// macOS's own thermal pressure, as the curve needs it. Built from `ProcessInfo.ThermalState` by the controller, so
+/// macOS's own thermal pressure, as the hold needs it. Built from `ProcessInfo.ThermalState` by the controller, so
 /// this file stays free of anything that needs a running system.
 public enum FanThermalPressure: Int, Comparable {
     case nominal = 0, fair, serious, critical
@@ -26,11 +26,11 @@ public struct FanCurveInput: Equatable {
     }
 }
 
-/// Why the fans are with macOS and not the curve.
+/// Why the fans are with macOS and not the hold.
 public enum FanCurveWait: Equatable {
     /// No usable temperature (missing, stale, or not a plausible number).
     case noSensor
-    /// The temperature is back and has to stay good for a few seconds before the curve takes the fans again.
+    /// The temperature is back and has to stay good for a few seconds before the hold takes the fans again.
     case settling
     /// The helper did not take the last request.
     case helperUnreachable
@@ -43,17 +43,17 @@ public enum FanCurveDecision: Equatable {
     case release(FanCurveWait)
 }
 
-/// What the curve wants, step by step. A value type with no clock and no hardware: time comes in as `now`.
+/// What the hold wants, step by step. A value type with no clock and no hardware: time comes in as `now`.
 ///
-/// Cooling comes first. The speed moves toward what the curve asks smoothly, so the fans do not step up and down with
-/// every reading: a rise eases in (about two seconds to cover most of the gap) and is never faster than 20 points of
-/// the range a second, however fast the temperature climbs, and a fall waits for a margin below the point and then goes
-/// no faster than 2 points a second. The temperature itself is not averaged (a rise delayed by averaging is a chip
-/// getting hotter with the fans late). Only the 95 degree ceiling and serious thermal pressure skip the limit: those
-/// are full speed at once.
+/// The person picks a target and a maximum. Over the target the speed climbs over time, faster the further over it
+/// the chip is (and Hard faster than Gentle); at the maximum it climbs as fast as is allowed, to full speed; under the
+/// target it drifts down. Nothing jumps on a reading: only time moves the speed, every change is eased, and a hold that
+/// starts on a hot chip climbs slowly from the speed the fans already have, not straight to the answer. The temperature
+/// itself is not averaged (a rise delayed by averaging is a chip getting hotter with the fans late). Only the 95 degree
+/// ceiling and serious thermal pressure are full speed at once.
 ///
-/// 0% is stopped; anything above 0% is at least the fans' reported minimum, and from `FanCurve.onByC` up (or under any
-/// thermal pressure) the fans are never stopped.
+/// 0% is stopped; anything above 0% is at least the fans' reported minimum, and under any thermal pressure the fans
+/// are never stopped.
 ///
 /// Anything that could leave the fans low on a hot chip gives them back to macOS (`release`), never keeps the last
 /// value: a missing, stale or implausible reading is `noSensor`. The exceptions run the other way and need no
@@ -61,43 +61,79 @@ public enum FanCurveDecision: Equatable {
 /// once, with no settling wait.
 public struct FanCurveEngine {
 
-    /// At or above this on the hottest die the answer is 100%, whatever the curve or the chip table says.
+    /// At or above this on the hottest die the answer is 100%, whatever the hold or the chip table says.
     public static let ceilingC: Double = 95
     /// A reading older than this is not a reading.
     public static let staleAfter: TimeInterval = 8
-    /// After a lost sensor, readings must stay good this long before the curve takes the fans again.
+    /// After a lost sensor, readings must stay good this long before the hold takes the fans again.
     public static let settleAfterLoss: TimeInterval = 10
-    /// The speed only starts to fall once the temperature is this far below the point that set it.
-    public static let fallMarginC: Double = 3
-    /// And it falls no faster than this many percentage points per second.
-    public static let fallPercentPerSecond: Double = 2
-    /// A rise covers 63% of the gap to the curve in this many seconds (then 86% in twice that, and so on).
-    public static let riseEaseSeconds: Double = 2
-    /// And a rise is never faster than this many percentage points per second, whatever the gap or the temperature.
+    /// A rise is never faster than this many percentage points per second, whatever the gap or the temperature.
     public static let risePercentPerSecond: Double = 20
-    /// Closer than this to the curve, the speed is simply the curve's.
+    /// For this long after the hold starts (or the sensor comes back) a rise is slower still, so a hold that starts on a
+    /// hot chip works up to speed and does not send the fans straight to it.
+    public static let startRampSeconds: TimeInterval = 60
+    public static let startRisePercentPerSecond: Double = 4
+    /// Closer than this to where it is going, the speed is simply there.
     public static let easeSnapPercent: Double = 0.25
     /// Readings outside this are dead slots and decode errors, not temperatures (see `DieTemperatureFilter`).
     public static let plausible: ClosedRange<Double> = DieTemperatureFilter.dieFloor...DieTemperatureFilter.dieCeiling
 
-    public private(set) var curve: FanCurve
+    /// A running fan stops once the chip is this far under the target (it comes on a degree over it). A fan cannot go
+    /// slower than its minimum, so a light load can be over-cooled by it: stopping a few degrees under, not at the
+    /// target, keeps that a slow, small swing, and keeps the fans from running on a chip that is plainly cool.
+    public static let holdStopMarginC: Double = 4
+    /// And it has stayed that far under for this long. A dip under the target while the fans are still catching up with
+    /// a load is not a cool chip: stopping then restarts the fans a moment later, and that swing is the cycle this mode
+    /// exists to end.
+    public static let holdStopAfterSeconds: TimeInterval = 30
+    /// Nothing changes within this many degrees of the target, and the fans come on one degree over it.
+    public static let holdBandC: Double = 1
+    /// A gap between two looks is never counted as longer than this (a wake from sleep must not wind the speed up or
+    /// down by the whole gap).
+    public static let holdMaxStepSeconds: TimeInterval = 10
+    /// The speed covers 63% of the way to where it is going in this many seconds, so a change is complete in about five.
+    public static let holdEaseSeconds: Double = 1.5
+    /// No fall is faster than this, so full speed comes down over about 30 seconds.
+    public static let holdFallPercentPerSecond: Double = 100.0 / 30.0
+
+    /// What is held.
+    public private(set) var hold: FanHold
+    /// The chip's own full-speed point; the hold's maximum is never above it.
     public let limitC: Double
+    /// The temperature the fans are at 100% by: the person's maximum, never above the chip's.
+    public var fullSpeedC: Double { hold.maxC(limitC: limitC) }
 
     private var current: Double?
     private var lastAt: Date?
     private var lostSensor = false
     private var goodSince: Date?
+    /// The part of the speed that remembers (see `FanHoldAggressiveness.riseGain`), and whether the fans are on (to
+    /// stop them only well under the target).
+    private var integral = 0.0
+    private var holding = false
+    /// Since when the chip has been under the stopping point (nil while it is not).
+    private var coolSince: Date?
+    /// The speed the fans had when the hold started (macOS's own), so the first look carries on from it.
+    private var startPercent: Double?
+    /// When the hold took the fans (the start of the slow climb).
+    private var startedAt: Date?
 
-    /// `curve` is made safe for this chip's `limitC` here, so a saved curve that breaks the rules never runs as saved.
-    public init(curve: FanCurve, limitC: Double) {
+    /// The fans are still on their way to the speed that is wanted, so the next look should not wait.
+    public private(set) var isEasing = false
+
+    public init(limitC: Double, hold: FanHold) {
         self.limitC = limitC
-        self.curve = curve.conformed(limitC: limitC)
+        self.hold = hold.conformed(limitC: limitC)
     }
 
-    /// The person edited the curve while it runs: follow the new one from the next reading, keeping what the engine
-    /// knows about the sensor and the speed it holds (so the fall limiter still applies).
-    public mutating func setCurve(_ new: FanCurve) {
-        curve = new.conformed(limitC: limitC)
+    /// The speed the fans are at as the hold starts, in the 0 to 100 scale (0 stopped, 1 the minimum).
+    public mutating func seed(percent: Double) {
+        startPercent = percent.isFinite ? min(100, max(0, percent)) : nil
+    }
+
+    /// The person changed the target, the maximum or how hard while it runs; the speed carries on as it was.
+    public mutating func setHold(_ new: FanHold) {
+        hold = new.conformed(limitC: limitC)
     }
 
     /// Forget everything: the next reading is the first one again.
@@ -106,6 +142,11 @@ public struct FanCurveEngine {
         lastAt = nil
         lostSensor = false
         goodSince = nil
+        integral = 0
+        holding = false
+        coolSince = nil
+        startedAt = nil
+        isEasing = false
     }
 
     public mutating func step(_ input: FanCurveInput, now: Date) -> FanCurveDecision {
@@ -122,8 +163,11 @@ public struct FanCurveEngine {
             goodSince = nil
         }
 
+        isEasing = false
         if emergency {
             current = 100
+            integral = 100
+            holding = true
             lastAt = now
             // A good reading during an emergency is the sensor being back: there is nothing left to settle.
             if good { lostSensor = false } else { lostSensor = true }
@@ -133,70 +177,125 @@ public struct FanCurveEngine {
         guard good, let temperature = selected else {
             lostSensor = true
             current = nil
+            lastAt = nil
             return .release(.noSensor)
         }
 
         if lostSensor {
-            // At or past the chip's limit the curve is at full speed anyway: waiting would hand a hot chip to macOS.
-            let hot = temperature >= limitC
+            // At or past the maximum the hold is at full speed anyway: waiting would hand a hot chip to macOS.
+            let hot = temperature >= fullSpeedC
             guard hot || (goodSince.map { now.timeIntervalSince($0) >= Self.settleAfterLoss } ?? false) else {
                 return .release(.settling)
             }
             lostSensor = false
         }
 
-        // Never stopped at or above `FanCurve.onByC` (on either the chosen sensor or the hottest die), nor while macOS
-        // reports any thermal pressure: the curve's own rules already say so, and this holds even if they were wrong.
-        let tooHotToStop = temperature >= FanCurve.onByC || (peak ?? 0) >= FanCurve.onByC || input.pressure >= .fair
-        let target = max(curve.percent(at: temperature), tooHotToStop ? 1 : 0)
-        let elapsed = lastAt.map { max(0, now.timeIntervalSince($0)) } ?? 0
+        // Never stopped under any thermal pressure from macOS. The target is the only other rule: the fans come on a
+        // degree over it.
+        let tooHotToStop = input.pressure >= .fair
+        if current == nil {
+            // Starting, or back after the sensor was lost: carry on from the speed the fans had (macOS's, when it is
+            // known) so the first look is not a jump, up or down.
+            current = startPercent ?? 0
+            integral = current ?? 0
+            holding = (current ?? 0) > 0
+            startPercent = nil
+            startedAt = now
+            coolSince = nil
+        }
+        let elapsed = lastAt.map { max(0, now.timeIntervalSince($0)) } ?? 1
+        let slowStart = startedAt.map { now.timeIntervalSince($0) < Self.startRampSeconds } ?? false
+        let riseCap = slowStart ? Self.startRisePercentPerSecond : Self.risePercentPerSecond
+        let target = max(holdSpeed(temperature: temperature, seconds: min(elapsed, Self.holdMaxStepSeconds),
+                                   riseCap: riseCap, now: now),
+                         tooHotToStop ? 1 : 0)
         var next: Double
         if let held = current, target < held {
-            let fallTarget = max(curve.percent(at: temperature + Self.fallMarginC), tooHotToStop ? 1 : 0)
-            next = min(held, max(fallTarget, held - Self.fallPercentPerSecond * elapsed))
+            // Eased, and never faster than the fall: the speed drifts down.
+            let gap = held - target
+            let step = min(gap * (1 - exp(-elapsed / Self.holdEaseSeconds)), Self.holdFallPercentPerSecond * elapsed)
+            next = gap - step < Self.easeSnapPercent ? target : held - step
         } else if let held = current, target > held {
             // Eased: a share of the gap that grows with the time since the last look, so the same rise made of many
-            // short looks or a few long ones comes to the same place, and never a jump of the whole gap at once. At the
-            // chip's limit there is no ease, only the rate limit: as fast as is allowed.
+            // short looks or a few long ones comes to the same place, and never a jump of the whole gap at once.
             let gap = target - held
-            let wanted = temperature >= limitC ? gap : gap * (1 - exp(-elapsed / Self.riseEaseSeconds))
-            let step = min(wanted, Self.risePercentPerSecond * elapsed)
+            let step = min(gap * (1 - exp(-elapsed / Self.holdEaseSeconds)), riseCap * elapsed)
             next = gap - step < Self.easeSnapPercent ? target : held + step
         } else {
             next = target
         }
         // The easing can land between 0 and 1 where the fans must be on: on is on.
         if tooHotToStop { next = max(next, 1) }
+        isEasing = abs(next - target) > 0.01
         current = next
         lastAt = now
         // 0 is stopped. Anything above 0 is at least the fans' minimum, so coming back on is a jump, and a fan coming
         // down from a higher speed falls to the minimum at its own pace first and only then stops.
         return .hold(percent: next)
     }
+
+    /// The speed that keeps the chip at the target, before the rate limits.
+    ///
+    /// Within a degree of the target nothing moves. Over it the speed climbs, by more every second the further over it
+    /// is (`riseGain`, never more than `riseCap` points a second); under it the speed falls, slowly (`fallGain`, at most
+    /// about 30 seconds from full). There is no jump on a reading: only time moves it. It stops moving at the speed that
+    /// holds the target for the load there is, so there is nothing left to oscillate. At the maximum it climbs as fast
+    /// as `riseCap` allows. The fans come on one degree over the target at their minimum, and a running fan stops when
+    /// the chip has stayed `holdStopMarginC` under it for `holdStopAfterSeconds`.
+    private mutating func holdSpeed(temperature: Double, seconds: TimeInterval, riseCap: Double, now: Date) -> Double {
+        let over = temperature - hold.targetC
+        let band = Self.holdBandC
+        if temperature >= fullSpeedC {
+            integral = min(100, integral + riseCap * seconds)
+            holding = true
+            coolSince = nil
+            return integral
+        }
+        if over > band {
+            let rate = min(riseCap, hold.aggressiveness.riseGain * (over - band))
+            integral = min(100, integral + rate * seconds)
+        } else if over < -band {
+            let rate = min(Self.holdFallPercentPerSecond, hold.aggressiveness.fallGain * (-over - band))
+            integral = max(0, integral - rate * seconds)
+        }
+        var wanted = integral
+        if over < -Self.holdStopMarginC {
+            if coolSince == nil { coolSince = now }
+        } else {
+            coolSince = nil
+        }
+        if wanted < 1 {
+            let coolLongEnough = coolSince.map { now.timeIntervalSince($0) >= Self.holdStopAfterSeconds } ?? false
+            if holding ? !coolLongEnough : over > band { wanted = 1 } else { wanted = 0 }
+        }
+        holding = wanted > 0
+        return wanted
+    }
 }
 
-/// How often the curve looks, and how long a lease it asks the helper for. The hotter the chip, the faster the speed
-/// changes, so the more often it is looked at: every 5 seconds while it is cool (the curve is meant to cost almost
-/// nothing there), quicker and quicker from 15 degrees under the point where the fans can no longer be stopped, down
-/// to once a second at the curve's full-speed point. A quick climb is looked at every 2 seconds at the latest.
+/// How often the hold looks, and how long a lease it asks the helper for. The hotter the chip, the faster the speed
+/// changes, so the more often it is looked at: every 5 seconds while it is cool (the hold is meant to cost almost
+/// nothing there), quicker and quicker from 15 degrees under the target, down to once a second 10 over it. A quick climb is looked at every 2 seconds at the latest.
 public enum FanCurveCadence {
     public static let cool: TimeInterval = 5
-    /// The quickest look: at and above the curve's full-speed point.
+    /// The quickest look.
     public static let hottest: TimeInterval = 1
     /// A climb of this much between two looks is a reason to look at least this often.
     public static let warm: TimeInterval = 2
     public static let risingC: Double = 2
-    /// The quickening starts this many degrees under the point where the fans can no longer be stopped: a stopped fan on
-    /// a chip that heats fast is the one case where a slow look matters.
+    /// The quickening starts this many degrees under the target: a stopped fan on a chip that heats fast is the one case
+    /// where a slow look matters.
     public static let warmBelowOnByC: Double = 15
 
-    /// The wait before the next look: `cool` up to the start of the quickening, then a straight line down to `hottest`
-    /// at the curve's last point, and no more than `warm` while the temperature is climbing. `cool` when there is no
-    /// reading.
-    public static func interval(selectedC: Double?, previousC: Double?, curve: FanCurve) -> TimeInterval {
+    /// The wait before the next look: `cool` until 15 degrees under the target, then a straight line down to once a
+    /// second 10 over it, and no more than `warm` while the temperature is climbing. `cool` when there is no reading.
+    public static func interval(selectedC: Double?, previousC: Double?, hold: FanHold) -> TimeInterval {
+        interval(selectedC: selectedC, previousC: previousC, startC: hold.targetC - warmBelowOnByC, endC: hold.targetC + 10)
+    }
+
+    /// `cool` up to `startC`, a straight line down to `hottest` at `endC`, and no more than `warm` while climbing.
+    public static func interval(selectedC: Double?, previousC: Double?, startC start: Double, endC end: Double) -> TimeInterval {
         guard let t = selectedC, t.isFinite else { return cool }
-        let start = FanCurve.onByC - warmBelowOnByC
-        let end = max(start + 10, curve.points.last?.temperatureC ?? 88)
         let heat = min(1, max(0, (t - start) / (end - start)))
         var seconds = cool + (hottest - cool) * heat
         if let p = previousC, p.isFinite, t - p >= risingC { seconds = min(seconds, warm) }

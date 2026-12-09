@@ -164,13 +164,24 @@ final class FanControlPanel: NSView {
     private let buttonRow = NSStackView()
     /// Shown only on a machine where one knob could drive every fan.
     private let syncToggle = NSButton()
-    /// The fan curve: its owner, and the block under the sliders that switches it on and draws it.
+    /// The hold: its owner, and the block under the sliders that switches it on and sets it.
     private let curveHost: FanCurveHost
     private let curveBlock = NSStackView()
     private let curveToggle = NSButton()
     private let curveStatus = NSTextField(wrappingLabelWithString: "")
     private let curveSensorPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let curveReset = NSButton()
+    /// The hold's controls: the target, the temperature the fans are at full speed by, and how hard to fight for it.
+    private let holdTargetSlider = NSSlider(value: 70, minValue: FanHold.targetRange.lowerBound,
+                                            maxValue: FanHold.targetRange.upperBound, target: nil, action: nil)
+    private let holdTargetValue = NSTextField(labelWithString: "")
+    private let holdMaxSlider = NSSlider(value: 90, minValue: FanHold.lowestMaxC, maxValue: 90, target: nil, action: nil)
+    private let holdMaxValue = NSTextField(labelWithString: "")
+    private let holdMaxRow = NSStackView()
+    private let holdAggressivenessControl = NSSegmentedControl(labels: FanHoldAggressiveness.allCases.map(\.title),
+                                                               trackingMode: .selectOne, target: nil, action: nil)
+    private let holdTargetRow = NSStackView()
+    private let holdAggressivenessRow = NSStackView()
+    private let holdNote = NSTextField(wrappingLabelWithString: "")
     /// Right under the curve's status line, and shown only when the helper is too old to drive the curve: the status
     /// line says to update it, and the button that does it has to be where that sentence is.
     private let curveUpdateButton = NSButton()
@@ -186,7 +197,6 @@ final class FanControlPanel: NSView {
     private var helperBuildIsStaleCache: Bool?
     /// For tests: stands in for comparing the helper on disk with the one in the app (true: the same build).
     var helperBuildMatches: (() -> Bool?)? { didSet { helperBuildIsStaleCache = nil } }
-    private let curveEditor = FanCurveEditorView()
     private var sliders: [Int: GaugeSlider] = [:]
     private var valueLabels: [Int: NSTextField] = [:]
     private var boostButtons: [Int: NSButton] = [:]
@@ -1029,8 +1039,8 @@ final class FanControlPanel: NSView {
 
         if curveHost.controller != nil {
             statusLabel.stringValue = curveHost.state.isHolding
-                ? "The fan curve is in charge. Take a slider in the Hardware tab, or switch the curve off, to go manual."
-                : curveHost.state.words
+                ? "Anode is holding a temperature. Take a slider in the Hardware tab, or switch the hold off, to go manual."
+                : curveHost.state.words(targetC: settings.fanHold.targetC)
             hintField.stringValue = ""
             if case .unavailable(.helperTooOld) = curveHost.state {
                 setButtons([("Update Anode Helper…", #selector(installTapped))], offeringInstall: false)
@@ -1424,11 +1434,11 @@ final class FanControlPanel: NSView {
 
     private func buildCurveBlock() {
         curveToggle.setButtonType(.switch)
-        curveToggle.title = "Follow a temperature curve"
+        curveToggle.title = "Hold a temperature"
         curveToggle.font = Palette.Font.sans(11.5)
         curveToggle.target = self
         curveToggle.action = #selector(curveToggled)
-        curveToggle.toolTip = "The fans follow the line you draw, from the hottest part of the chip. "
+        curveToggle.toolTip = "The fans work to keep the chip at the temperature you choose. "
                             + "If Anode quits, freezes or cannot read the temperature, macOS takes the fans back."
 
         curveStatus.font = Palette.Font.sans(11)
@@ -1441,13 +1451,6 @@ final class FanControlPanel: NSView {
         curveSensorPopup.target = self
         curveSensorPopup.action = #selector(curveSensorChosen)
 
-        curveReset.title = "Reset Curve"
-        curveReset.bezelStyle = .rounded
-        curveReset.controlSize = .small
-        curveReset.font = Palette.Font.sans(11)
-        curveReset.target = self
-        curveReset.action = #selector(curveResetTapped)
-
         curveUpdateButton.title = "Update Anode Helper…"
         curveUpdateButton.bezelStyle = .rounded
         curveUpdateButton.controlSize = .small
@@ -1456,29 +1459,67 @@ final class FanControlPanel: NSView {
         curveUpdateButton.action = #selector(installTapped)
         curveUpdateButton.isHidden = true
 
+        holdTargetSlider.numberOfTickMarks = Int(FanHold.targetRange.upperBound - FanHold.targetRange.lowerBound) + 1
+        holdTargetSlider.allowsTickMarkValuesOnly = true
+        holdTargetSlider.controlSize = .small
+        holdTargetSlider.target = self
+        holdTargetSlider.action = #selector(holdChanged)
+        holdTargetValue.font = Palette.Font.sans(11)
+        holdTargetValue.textColor = Palette.text
+        holdMaxSlider.allowsTickMarkValuesOnly = true
+        holdMaxSlider.controlSize = .small
+        holdMaxSlider.target = self
+        holdMaxSlider.action = #selector(holdChanged)
+        holdMaxValue.font = Palette.Font.sans(11)
+        holdMaxValue.textColor = Palette.text
+        holdAggressivenessControl.segmentStyle = .rounded
+        holdAggressivenessControl.controlSize = .small
+        holdAggressivenessControl.font = Palette.Font.sans(11)
+        holdAggressivenessControl.target = self
+        holdAggressivenessControl.action = #selector(holdChanged)
+        holdNote.font = Palette.Font.sans(11)
+        holdNote.textColor = Palette.dim
+        holdNote.maximumNumberOfLines = 3
+        holdNote.stringValue = "The fans come on one degree over the target and work to keep the chip there, speeding up "
+                             + "over time and never in a jump. At the maximum they climb to full speed. Gentle takes its time "
+                             + "and lets the chip run a little over; hard reacts at once."
+
+        func caption(_ text: String) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.font = Palette.Font.sans(11)
+            label.textColor = Palette.dim
+            return label
+        }
+        holdTargetRow.setViews([caption("Hold at:"), holdTargetSlider, holdTargetValue], in: .leading)
+        holdTargetRow.orientation = .horizontal
+        holdTargetRow.spacing = 8
+        holdMaxRow.setViews([caption("Full speed at:"), holdMaxSlider, holdMaxValue], in: .leading)
+        holdMaxRow.orientation = .horizontal
+        holdMaxRow.spacing = 8
+        holdAggressivenessRow.setViews([caption("Fight for it:"), holdAggressivenessControl], in: .leading)
+        holdAggressivenessRow.orientation = .horizontal
+        holdAggressivenessRow.spacing = 8
+
         let followLabel = NSTextField(labelWithString: "Follow:")
         followLabel.font = Palette.Font.sans(11)
         followLabel.textColor = Palette.dim
-        let row = NSStackView(views: [followLabel, curveSensorPopup, NSView(), curveReset])
+        let row = NSStackView(views: [followLabel, curveSensorPopup, NSView()])
         row.orientation = .horizontal
         row.spacing = 8
-
-        curveEditor.translatesAutoresizingMaskIntoConstraints = false
-        curveEditor.onChange = { [weak self] new in
-            guard let self else { return }
-            self.settings.fanCurve = new
-            self.curveHost.controller?.settingsChanged()
-        }
 
         curveBlock.orientation = .vertical
         curveBlock.alignment = .leading
         curveBlock.spacing = 6
-        for v in [curveToggle, curveStatus, curveUpdateButton, row, curveEditor] as [NSView] { curveBlock.addArrangedSubview(v) }
+        for v in [curveToggle, curveStatus, curveUpdateButton, row, holdTargetRow, holdMaxRow,
+                  holdAggressivenessRow, holdNote] as [NSView] { curveBlock.addArrangedSubview(v) }
         NSLayoutConstraint.activate([
             row.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
+            holdTargetRow.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
+            holdMaxRow.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
+            holdMaxSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 160),
+            holdNote.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
+            holdTargetSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 160),
             curveStatus.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
-            curveEditor.widthAnchor.constraint(equalTo: curveBlock.widthAnchor),
-            curveEditor.heightAnchor.constraint(equalToConstant: 150),
         ])
         curveHost.onStateChange = { [weak self] in self?.render() }
     }
@@ -1487,6 +1528,17 @@ final class FanControlPanel: NSView {
     var curveBlockIsHidden: Bool { curveBlock.isHidden }
     /// For tests: is the Update Anode Helper button under the curve's status line showing?
     var curveUpdateButtonIsHidden: Bool { curveUpdateButton.isHidden }
+    /// For tests: the person's move of the target and the maximum, and choice of how hard.
+    func setHold(targetC: Double, aggressiveness: FanHoldAggressiveness, maxC: Double? = nil) {
+        holdTargetSlider.doubleValue = targetC
+        holdMaxSlider.doubleValue = maxC ?? holdMaxSlider.maxValue
+        holdAggressivenessControl.selectedSegment = FanHoldAggressiveness.allCases.firstIndex(of: aggressiveness) ?? 0
+        holdChanged()
+    }
+    /// For tests: the targets and maximum the sliders show.
+    var holdSliderValues: (targetC: Double, maxC: Double, targetMax: Double) {
+        (holdTargetSlider.doubleValue, holdMaxSlider.doubleValue, holdTargetSlider.maxValue)
+    }
     /// For tests: the person's click on the curve switch.
     func setCurve(on: Bool) {
         curveToggle.state = on ? .on : .off
@@ -1499,7 +1551,7 @@ final class FanControlPanel: NSView {
             // updated: the status line says so, in red, with the button beside it.
             if helperBuildIsStale {
                 curveToggle.state = .off
-                say("Update the Anode helper first: the curve needs the one that comes with this version.")
+                say("Update the Anode helper first: the hold needs the one that comes with this version.")
                 return render()
             }
             let fanControlWasOn = settings.fanControlEnabled
@@ -1526,9 +1578,9 @@ final class FanControlPanel: NSView {
             curveHost.disable()
             if settings.fanCurveStartedFanControl {
                 turnFanControlOff()
-                say("The fan curve is off, and so is fan control. macOS is deciding.")
+                say("The hold is off, and so is fan control. macOS is deciding.")
             } else {
-                say("The fan curve is off. macOS is deciding.")
+                say("The hold is off. macOS is deciding.")
             }
         }
         render()
@@ -1542,8 +1594,14 @@ final class FanControlPanel: NSView {
         curveHost.controller?.settingsChanged()
     }
 
-    @objc private func curveResetTapped() {
-        settings.fanCurve = .standard
+    @objc private func holdChanged() {
+        let all = FanHoldAggressiveness.allCases
+        let i = holdAggressivenessControl.selectedSegment
+        guard all.indices.contains(i) else { return }
+        let limit = ChipThermalLimits.fullSpeedByC(chip: FanCurveHost.chipName)
+        // A maximum at the chip's own point is stored as "the chip's", so it follows the chip and not a number.
+        let maxC: Double? = holdMaxSlider.doubleValue >= limit ? nil : holdMaxSlider.doubleValue
+        settings.fanHold = FanHold(targetC: holdTargetSlider.doubleValue, aggressiveness: all[i], maxC: maxC)
         curveHost.controller?.settingsChanged()
         render()
     }
@@ -1552,7 +1610,7 @@ final class FanControlPanel: NSView {
     private func curveStepsAside() {
         guard curveHost.controller != nil else { return }
         curveHost.noteManualWrite()
-        say("The fan curve was turned off because you took manual control.")
+        say("The hold was turned off because you took manual control.")
     }
 
     private func renderCurve(usable: [FanInfo]) {
@@ -1562,8 +1620,24 @@ final class FanControlPanel: NSView {
         let on = curveHost.controller != nil
         let limit = ChipThermalLimits.fullSpeedByC(chip: FanCurveHost.chipName)
         curveToggle.state = on ? .on : .off
-        curveStatus.stringValue = on ? curveHost.state.words
-            : "Fans follow a temperature curve you draw. While this is off, macOS decides."
+        let hold = settings.fanHold.conformed(limitC: limit)
+        let fullC = hold.maxC(limitC: limit)
+        let chipC = curveHost.controller?.followedTemperatureC
+        curveStatus.stringValue = on ? curveHost.state.words(targetC: hold.targetC, chipC: chipC)
+            : "Fans work to hold the temperature you choose. While this is off, macOS decides."
+        curveToggle.title = "Hold a temperature"
+        holdMaxSlider.minValue = FanHold.lowestMaxC
+        holdMaxSlider.maxValue = max(FanHold.lowestMaxC, limit)
+        holdMaxSlider.numberOfTickMarks = Int(holdMaxSlider.maxValue - holdMaxSlider.minValue) + 1
+        if holdMaxSlider.doubleValue != fullC { holdMaxSlider.doubleValue = fullC }
+        holdMaxValue.stringValue = "\(Int(fullC)) °C"
+        holdTargetSlider.minValue = FanHold.targetRange.lowerBound
+        holdTargetSlider.maxValue = max(FanHold.targetRange.lowerBound, min(FanHold.targetRange.upperBound,
+                                                                           fullC - FanHold.roomBelowLimitC))
+        if holdTargetSlider.doubleValue != hold.targetC { holdTargetSlider.doubleValue = hold.targetC }
+        holdTargetValue.stringValue = "\(Int(hold.targetC)) °C"
+        if let i = FanHoldAggressiveness.allCases.firstIndex(of: hold.aggressiveness),
+           holdAggressivenessControl.selectedSegment != i { holdAggressivenessControl.selectedSegment = i }
         // A curve that cannot work says so loudly and offers the fix beside it, not in dim grey with the fix elsewhere.
         var cannotWork = false, needsUpdate = false
         if on, case .unavailable(let why) = curveHost.state { cannotWork = true; needsUpdate = (why == .helperTooOld) }
@@ -1572,18 +1646,10 @@ final class FanControlPanel: NSView {
         if !on && helperBuildIsStale {
             needsUpdate = true; cannotWork = true
             curveStatus.stringValue = "The installed Anode helper is from an older build of Anode. "
-                                    + "Update it (one password) before using the curve."
+                                    + "Update it (one password) before holding a temperature."
         }
         curveUpdateButton.isHidden = !needsUpdate
         curveStatus.textColor = cannotWork ? Palette.critical : Palette.dim
-        curveEditor.limitC = limit
-        curveEditor.curve = settings.fanCurve.conformed(limitC: limit)
-        curveEditor.fanRPM = usable.first.map { (min: $0.minRPM, max: $0.maxRPM) }
-        if on, let t = curveHost.controller?.followedTemperatureC, case .running(let percent) = curveHost.state {
-            curveEditor.live = (t, percent)
-        } else {
-            curveEditor.live = nil
-        }
         if let i = FanCurveSensor.allCases.firstIndex(of: settings.fanCurveSensor),
            curveSensorPopup.indexOfSelectedItem != i { curveSensorPopup.selectItem(at: i) }
     }

@@ -43,7 +43,7 @@ final class FakeCurveEnvironment: FanCurveEnvironment {
     var chip = "Apple M5 Pro"
     var helperInstalled = true
     var clock = Date(timeIntervalSince1970: 5_000_000)
-    var dies: [(key: String, value: Double)] = [("Tp01", 65)]      // 35% on the standard curve
+    var dies: [(key: String, value: Double)] = [("Tp01", 65)]      // under the standard hold of 70: stopped
     var fanList = [FanInfo(index: 0, currentRPM: 0, minRPM: 2317, maxRPM: 7826, targetRPM: nil)]
     var pressureValue: FanThermalPressure = .nominal
     let fakeWire = FakeCurveWire()
@@ -106,7 +106,7 @@ final class FanCurveControllerTests: XCTestCase {
     }
 
     private func rpm(at percent: Double, _ min: Double = 2317, _ max: Double = 7826) -> Double {
-        FanCurve.rpm(forPercent: percent, limits: .init(minRPM: min, maxRPM: max)).rounded()
+        FanHold.rpm(forPercent: percent, limits: .init(minRPM: min, maxRPM: max)).rounded()
     }
 
     // MARK: Off costs nothing
@@ -203,9 +203,9 @@ final class FanCurveControllerTests: XCTestCase {
         XCTAssertEqual(env.fakeWire.leased[1].1, 15)
     }
 
-    // The jump, at the controller: where the curve says 0% the fans are STOPPED (a leased 0 rpm, so Anode freezing still
-    // gives them back), and the first degree above it asks for the reported minimum or more.
-    func testWhereTheCurveSaysZeroTheFansAreStoppedAndJustAboveItTheyAreOn() throws {
+    // The jump, at the controller: where the hold wants nothing the fans are STOPPED (a leased 0 rpm, so Anode freezing
+    // still gives them back), and over the target they are on at the minimum or more.
+    func testWhereTheHoldWantsNothingTheFansAreStoppedAndOverTheTargetTheyAreOn() throws {
         try make()
         env.dies = [("Tp01", 40)]
         controller.start()
@@ -215,50 +215,56 @@ final class FanCurveControllerTests: XCTestCase {
         XCTAssertEqual(env.fakeWire.releases, 0)
         XCTAssertEqual(env.liveTimer?.after, 5)
 
-        env.dies = [("Tp01", 51)]
-        env.fire(after: 60)                             // long enough that the ease has arrived
-        let p = FanCurve.standard.percent(at: 51)
+        env.dies = [("Tp01", 74)]                       // 4 over the target of 70
+        env.fire(after: 60)
+        guard case .running(let p) = controller.state else { return XCTFail("\(controller.state)") }
         XCTAssertGreaterThan(p, 0)
         XCTAssertEqual(env.fakeWire.leased.last?.0, FanTarget(index: 0, rpm: rpm(at: p)))
-        XCTAssertEqual(env.fakeWire.leased.last!.0.rpm, 2391, accuracy: 1, "a hair above the minimum of 2317")
-        XCTAssertEqual(controller.state, .running(percent: p))
+        XCTAssertGreaterThan(env.fakeWire.leased.last!.0.rpm, 2316, "on: at least the minimum of 2317")
     }
 
-    func testAHotRunLooksAboutEverySecondOnATenSecondLease() throws {
+    // A hot start is looked at every second on a ten-second lease, and the first step is a small one: the fans work up
+    // to speed, they are not sent straight to it.
+    func testAHotRunLooksAboutEverySecondOnATenSecondLeaseAndStartsWithASmallStep() throws {
         try make()
         env.dies = [("Tp01", 80)]
         controller.start()
         XCTAssertEqual(env.fakeWire.leased.first?.1, 10)
-        XCTAssertEqual(env.fakeWire.leased.first?.0, FanTarget(index: 0, rpm: rpm(at: FanCurve.standard.percent(at: 80))))
-        // 80 °C is 30 of the 38 degrees from 50 °C to the full-speed point at 88 °C: 5 - 4 * 30/38 seconds.
-        XCTAssertEqual(env.liveTimer?.after ?? 0, 5 - 4 * 30.0 / 38.0, accuracy: 0.001)
+        let first = env.fakeWire.leased.first!.0.rpm
+        XCTAssertGreaterThan(first, 2316)
+        XCTAssertLessThan(first, rpm(at: 6), "a first small step")
+        XCTAssertEqual(env.liveTimer?.after ?? 0, 1, accuracy: 0.001)
     }
 
-    // Sent at once, and eased: 35% to the 88% that 84 °C asks, 20 points in the second that passed.
+    // Sent at once, and eased: the slow start allows no more than 4 points in the second that passed.
     func testAChangedTargetIsSentAtOnceAndEasedIn() throws {
         try make()
         controller.start()
         env.dies = [("Tp01", 84)]
         env.fire(after: 1)
         XCTAssertEqual(env.fakeWire.leased.count, 2)
-        XCTAssertEqual(env.fakeWire.leased[1].0.rpm, rpm(at: 55))
+        XCTAssertGreaterThan(env.fakeWire.leased[1].0.rpm, 2316)
+        XCTAssertLessThanOrEqual(env.fakeWire.leased[1].0.rpm, rpm(at: 4.01))
     }
 
     func testTwoFansWithDifferentRangesGetTheirOwnRpmForTheSamePercent() throws {
         try make()
         env.fanList = [FanInfo(index: 0, currentRPM: 0, minRPM: 2317, maxRPM: 7826, targetRPM: nil),
                        FanInfo(index: 1, currentRPM: 0, minRPM: 2500, maxRPM: 6500, targetRPM: nil)]
+        env.dies = [("Tp01", 80)]
         controller.start()
+        guard case .running(let p) = controller.state else { return XCTFail("\(controller.state)") }
         let sent = env.fakeWire.leased.map(\.0)
-        XCTAssertEqual(sent, [FanTarget(index: 0, rpm: rpm(at: 35)),
-                              FanTarget(index: 1, rpm: rpm(at: 35, 2500, 6500))])
+        XCTAssertEqual(sent, [FanTarget(index: 0, rpm: rpm(at: p)),
+                              FanTarget(index: 1, rpm: rpm(at: p, 2500, 6500))])
+        XCTAssertGreaterThan(p, 0)
     }
 
     func testTheChosenSensorIsTheOneFollowed() throws {
         try make(curveSensor: .cpuAverage)
         env.dies = [("Tp01", 60), ("Tp02", 60), ("Tg01", 90)]          // the GPU is hot, the CPU is not
         controller.start()
-        XCTAssertEqual(env.fakeWire.leased.first?.0.rpm, rpm(at: FanCurve.standard.percent(at: 60)))
+        XCTAssertEqual(env.fakeWire.leased.first?.0.rpm, 0, "the CPU is cool and the hold follows the CPU: stopped")
         // But the ceiling always looks at the hottest die: at 95 the answer is full speed whatever was chosen.
         env.dies = [("Tp01", 60), ("Tp02", 60), ("Tg01", 96)]
         env.fire(after: 1)
@@ -267,7 +273,7 @@ final class FanCurveControllerTests: XCTestCase {
 
     // MARK: Losing and finding the sensor
 
-    func testALostSensorGivesTheFansBackAndTheCurveWaitsBeforeTakingThemAgain() throws {
+    func testALostSensorGivesTheFansBackAndTheHoldWaitsBeforeTakingThemAgain() throws {
         try make()
         controller.start()
         env.dies = []
@@ -284,7 +290,7 @@ final class FanCurveControllerTests: XCTestCase {
         XCTAssertEqual(env.fakeWire.leased.count, sentBefore, "still settling: nothing may be sent")
         env.fire(after: 6)                              // 11 s of good readings
         XCTAssertEqual(env.fakeWire.leased.count, sentBefore + 1)
-        XCTAssertEqual(controller.state, .running(percent: FanCurve.standard.percent(at: 55)))
+        XCTAssertEqual(controller.state, .running(percent: 0))
     }
 
     // MARK: Stopping
@@ -371,7 +377,7 @@ final class FanCurveControllerTests: XCTestCase {
 
         fake.helperInstalled = true                     // the helper was installed
         host.retry()
-        XCTAssertEqual(host.state, .running(percent: 35))
+        XCTAssertEqual(host.state, .running(percent: 0))
     }
 
     func testAManualWriteEndsAParkedCurveForGoodToo() throws {
@@ -443,7 +449,7 @@ final class FanCurveControllerTests: XCTestCase {
         env.fakeWire.replyOK = true
         env.fire(after: 5)
         XCTAssertEqual(env.fakeWire.connectCalls, 2)
-        XCTAssertEqual(controller.state, .running(percent: 35))
+        XCTAssertEqual(controller.state, .running(percent: 0))
     }
 
     func testAHelperThatDoesNotAnswerAtStartIsRetried() throws {
@@ -454,7 +460,7 @@ final class FanCurveControllerTests: XCTestCase {
         XCTAssertEqual(env.liveTimer?.after, 5)
         env.fakeWire.connectAnswers = true
         env.fire(after: 5)
-        XCTAssertEqual(controller.state, .running(percent: 35))
+        XCTAssertEqual(controller.state, .running(percent: 0))
     }
 
     func testTheStateCallbackFiresOnlyWhenTheStateChanges() throws {

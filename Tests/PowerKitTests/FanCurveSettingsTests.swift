@@ -1,7 +1,7 @@
 import XCTest
 @testable import PowerKit
 
-/// The fan curve's settings: off until turned on, stored under names an update must never change, and read back safely
+/// The hold's settings: off until turned on, stored under names an update must never change, and read back safely
 /// whatever else is found on disk.
 final class FanCurveSettingsTests: XCTestCase {
 
@@ -14,23 +14,22 @@ final class FanCurveSettingsTests: XCTestCase {
 
     override func tearDownWithError() throws { TestDefaults.destroy(defaults, suiteName) }
 
-    func testOffByDefaultWithTheStandardCurveAndTheHottestDie() {
+    func testOffByDefaultWithTheStandardHoldAndTheHottestDie() {
         let s = Settings(defaults: defaults)
         XCTAssertFalse(s.fanCurveEnabled)
-        XCTAssertEqual(s.fanCurve, FanCurve.standard)
+        XCTAssertEqual(s.fanHold, FanHold.standard)
         XCTAssertEqual(s.fanCurveSensor, .hottestDie)
     }
 
     func testEachRoundTripsAndASecondSettingsReadsIt() {
         let s = Settings(defaults: defaults)
-        let curve = FanCurve(points: [FanCurvePoint(temperatureC: 50, percent: 30),
-                                      FanCurvePoint(temperatureC: 85, percent: 100)])
+        let hold = FanHold(targetC: 62, aggressiveness: .hard, maxC: 80)
         s.fanCurveEnabled = true
-        s.fanCurve = curve
+        s.fanHold = hold
         s.fanCurveSensor = .cpuAverage
         let other = Settings(defaults: defaults)
         XCTAssertTrue(other.fanCurveEnabled)
-        XCTAssertEqual(other.fanCurve, curve)
+        XCTAssertEqual(other.fanHold, hold)
         XCTAssertEqual(other.fanCurveSensor, .cpuAverage)
     }
 
@@ -46,22 +45,34 @@ final class FanCurveSettingsTests: XCTestCase {
     func testStoredNamesAreFrozen() {
         let s = Settings(defaults: defaults)
         s.fanCurveEnabled = true
-        s.fanCurve = FanCurve(points: [FanCurvePoint(temperatureC: 50, percent: 30),
-                                       FanCurvePoint(temperatureC: 85, percent: 100)])
+        s.fanHold = FanHold(targetC: 60, aggressiveness: .gentle, maxC: 80)
         s.fanCurveSensor = .gpuAverage
-        XCTAssertEqual(defaults.object(forKey: "anode.fanCurveEnabled") as? Bool, true)
-        XCTAssertNotNil(defaults.string(forKey: "anode.fanCurvePoints"))
+        // A new name: 1.34 stored "the drawn curve is on" under "fanCurveEnabled", and an update must not start a hold.
+        XCTAssertEqual(defaults.object(forKey: "anode.fanHoldEnabled") as? Bool, true)
+        XCTAssertNil(defaults.object(forKey: "anode.fanCurveEnabled"))
+        let stored = (defaults.string(forKey: "anode.fanHold")?.data(using: .utf8))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        XCTAssertEqual(stored?["targetC"] as? Double, 60)
+        XCTAssertEqual(stored?["aggressiveness"] as? String, "gentle")
+        XCTAssertEqual(stored?["maxC"] as? Double, 80)
         XCTAssertEqual(defaults.string(forKey: "anode.fanCurveSensor"), "gpuAverage")
     }
 
     func testGarbageOnDiskReadsAsTheDefaults() {
-        defaults.set("yes", forKey: "anode.fanCurveEnabled")
-        defaults.set("{not json", forKey: "anode.fanCurvePoints")
+        defaults.set("yes", forKey: "anode.fanHoldEnabled")
+        defaults.set("{not json", forKey: "anode.fanHold")
         defaults.set("fastest", forKey: "anode.fanCurveSensor")
         let s = Settings(defaults: defaults)
         XCTAssertFalse(s.fanCurveEnabled)
-        XCTAssertEqual(s.fanCurve, FanCurve.standard)
+        XCTAssertEqual(s.fanHold, FanHold.standard)
         XCTAssertEqual(s.fanCurveSensor, .hottestDie)
+    }
+
+    /// Someone who had 1.34's drawn curve switched on does not get a hold started by the update.
+    func testAnOldDrawnCurveThatWasOnDoesNotStartAHold() {
+        defaults.set(true, forKey: "anode.fanCurveEnabled")
+        defaults.set("graph", forKey: "anode.fanCurveMode")
+        XCTAssertFalse(Settings(defaults: defaults).fanCurveEnabled)
     }
 
     func testTheFanControlSwitchIsUntouched() {

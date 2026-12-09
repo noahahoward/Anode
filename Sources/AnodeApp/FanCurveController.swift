@@ -98,7 +98,7 @@ final class FanCurveController {
     func settingsChanged() {
         env.run { [self] in
             guard active else { return }
-            engine.setCurve(settings.fanCurve)
+            engine.setHold(settings.fanHold)
         }
     }
 
@@ -106,7 +106,7 @@ final class FanCurveController {
         self.settings = settings
         self.env = env
         let limit = ChipThermalLimits.fullSpeedByC(chip: env.chip)
-        self.engine = FanCurveEngine(curve: settings.fanCurve, limitC: limit)
+        self.engine = FanCurveEngine(limitC: limit, hold: settings.fanHold)
     }
 
     // MARK: Starting and stopping
@@ -123,7 +123,12 @@ final class FanCurveController {
             let fans = env.fans().filter { $0.maxRPM > $0.minRPM && $0.minRPM > 0 }
             guard !fans.isEmpty else { return set(.unavailable(.noFans)) }
             limits = fans.map { ($0.index, FanPolicy.Limits(minRPM: $0.minRPM, maxRPM: $0.maxRPM)) }
-            engine = FanCurveEngine(curve: settings.fanCurve, limitC: ChipThermalLimits.fullSpeedByC(chip: env.chip))
+            engine = FanCurveEngine(limitC: ChipThermalLimits.fullSpeedByC(chip: env.chip), hold: settings.fanHold)
+            // A hold carries on from the speed the fans have now (macOS's), so starting it is not a jump.
+            let now = fans.map { f in
+                f.currentRPM <= 0 ? 0 : max(1, (f.currentRPM - f.minRPM) / (f.maxRPM - f.minRPM) * 100)
+            }
+            if let top = now.max() { engine.seed(percent: top) }
             active = true
             set(.starting)
             // The observers are cheap and wait for the notices whether or not the helper answers yet.
@@ -228,10 +233,14 @@ final class FanCurveController {
         lastPeakC = summary.peak
         stateLock.lock(); shownTemperature = selected; stateLock.unlock()
         let input = FanCurveInput(selectedC: selected, peakDieC: summary.peak, age: 0, pressure: env.pressure())
-        let interval = FanCurveCadence.interval(selectedC: selected, previousC: previousC, curve: engine.curve)
+        var interval = FanCurveCadence.interval(selectedC: selected, previousC: previousC, hold: engine.hold)
         previousC = selected
 
-        switch engine.step(input, now: now) {
+        let decision = engine.step(input, now: now)
+        // While the speed is still on its way (a hold's smooth change) it is looked at every second, so each second's
+        // step is small and the fans never move in jumps.
+        if engine.isEasing { interval = min(interval, FanCurveCadence.hottest) }
+        switch decision {
         case .hold(let percent):
             hold(percent, interval: interval, now: now)
             arm(after: interval)
@@ -246,7 +255,7 @@ final class FanCurveController {
         lastPercent = percent
         let lease = FanCurveCadence.lease(for: interval)
         var rpms: [Int: Double] = [:]
-        for (index, l) in limits { rpms[index] = FanCurve.rpm(forPercent: percent, limits: l).rounded() }
+        for (index, l) in limits { rpms[index] = FanHold.rpm(forPercent: percent, limits: l).rounded() }
         // Unchanged targets are sent again only as often as the lease needs: a third of it.
         let renewalDue = now.timeIntervalSince(lastSentAt) >= lease / 3 - 0.001
         guard rpms != lastSent || renewalDue || !held else { return }

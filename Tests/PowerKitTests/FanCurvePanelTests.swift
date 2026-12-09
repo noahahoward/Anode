@@ -3,7 +3,7 @@ import XCTest
 @testable import PowerKit
 @testable import AnodeApp
 
-/// The curve in the Fans tab: where it appears, what switching it on does, and that a manual write turns it off.
+/// The hold in the Fans tab: where it appears, what switching it on does, and that a manual write turns it off.
 /// The helper is a recording fake and the settings are throwaway: nothing here reaches the real helper or fans.
 final class FanCurvePanelTests: XCTestCase {
 
@@ -158,6 +158,31 @@ final class FanCurvePanelTests: XCTestCase {
         panel.hardwareViewFan(index: 0, rpm: 4000, fans: fans)
         XCTAssertFalse(settings.fanCurveEnabled)
         XCTAssertTrue(settings.fanControlEnabled)
+    }
+
+    // The hold's controls: the target, the maximum and how hard, kept; a maximum at the chip's own point is stored as
+    // "the chip's".
+    func testTheHoldControlsKeepTheTargetTheMaximumAndHowHard() {
+        panel.setHold(targetC: 62, aggressiveness: .hard, maxC: 80)
+        XCTAssertEqual(settings.fanHold, FanHold(targetC: 62, aggressiveness: .hard, maxC: 80))
+        panel.setHold(targetC: 62, aggressiveness: .hard)           // the maximum back at the top
+        XCTAssertNil(settings.fanHold.maxC, "at the chip's own point it follows the chip")
+    }
+
+    func testTheTargetSliderKeepsItsRoomUnderTheMaximum() {
+        panel.setHold(targetC: 60, aggressiveness: .mid, maxC: 70)
+        XCTAssertEqual(panel.holdSliderValues.targetMax, 65, "5 under the maximum")
+        panel.setHold(targetC: 80, aggressiveness: .mid, maxC: 70)
+        XCTAssertEqual(settings.fanHold.conformed(limitC: 90).targetC, 65)
+    }
+
+    func testSwitchingOnStartsTheLoopAndTheHoldChangesLive() {
+        panel.setCurve(on: true)
+        XCTAssertNotNil(host.controller)
+        XCTAssertFalse(env.fakeWire.leased.isEmpty)
+        panel.setHold(targetC: 80, aggressiveness: .gentle)            // changed while it runs: no restart
+        XCTAssertNotNil(host.controller)
+        XCTAssertEqual(env.fakeWire.connectCalls, 1)
     }
 
     func testTurningFanControlOffTurnsTheCurveOff() {
