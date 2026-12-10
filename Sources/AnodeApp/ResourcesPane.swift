@@ -67,6 +67,13 @@ final class ResourcesPane: SystemPane {
         set { layout.onSelectResource = newValue }
     }
 
+    /// Swapped-or-compressed memory by app for the Memory card's "Most in swap" list: nil until a sweep has landed (the
+    /// sweep only runs while a RAM view is open), then every measured app. Set by the window before each `update`.
+    var swappedApps: [(name: String, bytes: UInt64)]? {
+        get { layout.swappedApps }
+        set { layout.swappedApps = newValue }
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         setContent(layout)
@@ -672,6 +679,27 @@ final class ResourcesContent: NSView, PaneContentView {
         return (live, specs)
     }
 
+    /// See `ResourcesPane.swappedApps`.
+    var swappedApps: [(name: String, bytes: UInt64)]?
+
+    /// How many apps the "Most in swap" list names.
+    static let swapListLength = 8
+
+    /// The Memory card's per-app swap block. The figures are swapped OR compressed (macOS does not split them per app), so
+    /// the heading says both and the Swap block above it keeps the real swap-file size: the two are never one number. No
+    /// explanatory row: a label and value long enough to say it overran the row and drew over each other.
+    private func swapByAppItems() -> [BodyItem] {
+        var items: [BodyItem] = [.heading("Most swapped or compressed")]
+        guard let apps = swappedApps else {
+            items.append(.row("Measuring…", "—", dim: true))
+            return items
+        }
+        let top = apps.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }.prefix(Self.swapListLength)
+        if top.isEmpty { items.append(.row("No app has memory swapped out", "—", dim: true)) }
+        for a in top { items.append(.row(a.name, MetricUnit.bytes.format(Double(a.bytes)), dim: true)) }
+        return items
+    }
+
     private func memoryDetail(_ sys: SystemMetrics.Snapshot)
         -> (live: [BodyItem], specs: [BodyItem]) {
         var live: [BodyItem] = [.heading("Now")]
@@ -699,6 +727,7 @@ final class ResourcesContent: NSView, PaneContentView {
                              MetricUnit.bytes.format(Double(swap.totalBytes)), dim: true))
             live.append(.row("Encrypted", swap.isEncrypted ? "yes" : "no", dim: true))
         }
+        live.append(contentsOf: swapByAppItems())
 
         let f = MachineInfo.facts
         var specs: [BodyItem] = [.heading("Memory")]

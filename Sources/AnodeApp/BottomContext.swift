@@ -93,7 +93,7 @@ public enum BottomContext: String, CaseIterable {
         switch key {
         case "cpu":                       return .cpu
         case "gpuPct", "gputime":         return .gpu
-        case "memPct", "mem":             return .memory
+        case "memPct", "mem", "swapped":  return .memory
         // BOTH disk columns land on one subject, and its graph draws both lines.
         // Sorting by writes is a statement that disk is the question, not that
         // reads have stopped mattering — and the two are read from the same

@@ -7,6 +7,13 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.36.0 — 2026-12-09
+- Processes tab: a new Swapped column shows how much of each app's memory is swapped out or compressed, added up across the app's processes, so you can see which apps are holding the swap. Sort by it to rank them.
+- Resources, Memory: a new "Most swapped or compressed" list names the eight apps holding the most.
+- macOS does not tell swapped from compressed per app, so these figures count both and can add up to more than the swap file the Swap block shows. An app shows "—" when it was not measured, for example when all its processes are under 32 MB.
+- Anode reads this only while the Memory view is on screen (the Processes tab sorted by Memory or Swapped, or Resources with Memory selected), once at the start and then every 20 seconds. On any other tab, or with the window closed, it reads nothing and costs nothing.
+- The Memory column's tooltip now says what it is: the memory figure Activity Monitor shows, including compressed and swapped pages.
+
 ## 1.35.0 — 2026-12-09
 - Fans tab: the drawn fan curve is gone. In its place the fans hold a temperature. Pick a target from 50 to 85 °C, the temperature the fans are at full speed by (90 °C on most chips), and Gentle, Mid or Hard, and the fans work to keep the chip at the target without the temperature and the fan speed swinging up and down. They come on one degree over the target and stop once the chip has stayed 4 °C under it for 30 seconds.
 - The fans never jump. They speed up over time, faster the further the chip is over the target (Hard fastest), stay at full speed until the chip is back at the target, then come down over about 30 seconds. Every change is smoothed over about five seconds, and Anode checks the temperature every second while the fans are moving.

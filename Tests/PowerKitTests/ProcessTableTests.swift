@@ -79,7 +79,7 @@ final class ProcessColumnDefinitionTests: XCTestCase {
     func testTheColumnsAreTheOnesSpecified() {
         XCTAssertEqual(columns().map(\.id),
                        ["name", "pctHr", "window", "cost", "procs", "cpu",
-                        "memPct", "mem", "diskRead", "diskWrite",
+                        "memPct", "mem", "swapped", "diskRead", "diskWrite",
                         "gpuPct", "gputime", "gpuPctHr"])
     }
 
@@ -342,6 +342,24 @@ final class ProcessSortTests: XCTestCase {
         XCTAssertNotNil(ProcessColumns.byID(10)[ProcessColumns.defaultSortKey])
     }
 
+    /// "Swapped" says "not measured" for a row nobody read (the sweep runs only while a RAM view is open, skips small
+    /// processes and cannot read another user's), "0" for one that was read and has nothing out, and a size otherwise.
+    /// A row that was not measured also ranks below every measured one when sorted.
+    func testSwappedSaysNotMeasuredApartFromZero() {
+        let col = columns().first { $0.id == "swapped" }!
+        let row = makeRow(app: makeApp(name: "A", pctHr: 1, procs: 1, cpu: 1, memory: 1024, disk: 0),
+                          gpu: nil, gpuTimeShare: nil, gpuPercent: nil, windowPct: nil, costMin: nil)
+        XCTAssertEqual(col.text(row).text, "—")
+        XCTAssertTrue(col.text(row).dim)
+        XCTAssertNil(col.value(row))
+        row.swappedBytes = 0
+        XCTAssertEqual(col.text(row).text, "0")
+        XCTAssertEqual(col.value(row), 0)
+        row.swappedBytes = 3 * 1024 * 1024 * 1024
+        XCTAssertFalse(col.text(row).dim)
+        XCTAssertEqual(col.value(row), Double(3 * 1024 * 1024 * 1024))
+    }
+
     /// Every column's sort descriptor prototype is its own identifier, so a header
     /// click resolves back to the definition it came from. A column whose value
     /// closure always returns nil could never be ordered at all.
@@ -351,6 +369,8 @@ final class ProcessSortTests: XCTestCase {
                         gpu: makeAttributed(name: "A", pctHr: 2, gpu_ms: 50),
                         gpuTimeShare: 0.5, gpuPercent: 4.5,
                         windowPct: 1.5, costMin: 30)
+        // Set after the row is built, as the table's refresh does: a sweep that has landed for a RAM view.
+        a.swappedBytes = 4096
         for c in columns() where c.stringValue == nil {
             XCTAssertNotNil(c.value(a), "\(c.id) cannot order a fully populated row")
         }

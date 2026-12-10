@@ -80,6 +80,12 @@ final class Row: NSObject {
     /// almost every row.
     var leakFinding: Finding?
 
+    /// Swapped-out or compressed memory summed over this app's processes (`SwapSampler`), counted at the uncompressed size
+    /// like `memoryBytes`. nil is "not measured" and shows "—": the sweep only runs while a RAM view is open, skips
+    /// processes under its floor, and cannot read another user's. Set on the table's refresh, so it is the one field of a
+    /// row that is written after the row is built.
+    var swappedBytes: UInt64?
+
     /// True when NOTHING in this row was measured per-process: it is a named share
     /// of a bucket. Drives the name's colour, as it always has.
     var isModeled: Bool { app == nil }
@@ -327,12 +333,29 @@ enum ProcessColumns {
 
             ProcessColumn(
                 id: "mem", title: "Memory", width: 76,
-                tooltip: "Resident footprint, summed across the app's processes.",
+                tooltip: "Memory footprint, summed across the app's processes: what Activity Monitor calls Memory, "
+                       + "including compressed and swapped pages.",
                 text: { r in
                     guard let a = r.app, a.memoryBytes > 0 else { return ("—", true) }
                     return (MetricUnit.bytes.format(Double(a.memoryBytes)), false)
                 },
                 value: { $0.app.map { Double($0.memoryBytes) } }),
+
+            // Only filled while a RAM view is open (see `SwapSampler`), so "—" here means "not measured", which is also what
+            // it means for an app whose processes are all small. Sorting by it keeps the bottom on Memory
+            // (`BottomContext.forSortKey`), or the click that sorts would be the thing that blanks the column.
+            ProcessColumn(
+                id: "swapped", title: "Swapped", width: 74,
+                tooltip: "Memory this app has swapped out or compressed, summed across its processes. macOS does not "
+                       + "separate the two per app, and the figure is counted at the uncompressed size like Memory, so "
+                       + "the total can pass the swap file's size. Measured every 20 s while a RAM view is open; "
+                       + "processes under 32 MB are not read.",
+                text: { r in
+                    guard let b = r.swappedBytes else { return ("—", true) }
+                    guard b > 0 else { return ("0", true) }
+                    return (MetricUnit.bytes.format(Double(b)), false)
+                },
+                value: { $0.swappedBytes.map { Double($0) } }),
 
             // Read and write, apart.
             //

@@ -126,6 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
     var rows: [Row] = []
     var sortKey = ProcessColumns.defaultSortKey
+    /// Swapped-or-compressed memory per process, read only while a RAM view is on screen (see `SwapSampler`).
+    let swapSampler = SwapSampler()
     var ascending = false
     var timer: Timer?
 
@@ -1109,7 +1111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         ScreenWatch.shared.update()
         noteUltraState()
         // Ultra Low Power Mode: the battery, once a minute, and nothing else.
-        if UltraQuiet.isOn { return refreshUltra(m) }
+        if UltraQuiet.isOn { swapSampler.tick(active: false); return refreshUltra(m) }
         // A normal tick is the read the end of the mode asks for.
         ultraEndedUnseen = false
         // The cheap half first: a closed window cannot be stranded, and that is
@@ -1125,6 +1127,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         }
         // Read visibility on the main thread; AppKit state is not thread-safe.
         let visible = windowIsWorthDrawing
+        // The swap sweep belongs to the RAM views alone: the bottom is on Memory (the table sorted by Memory or Swapped, or
+        // the Memory card in Resources) and the window is really being drawn. Anything else clears it and reads nothing.
+        swapSampler.tick(active: visible && bottomContext == .memory)
         // Read beside it, for the same reason the interval is: one value used by
         // the whole tick, so logging cannot be on for the sweep and off for the
         // write within a single sample.
@@ -1492,6 +1497,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         // The "Possible Memory Leak" badges, from this refresh only and only while the window is on screen. With Memory
         // Watch off there are no findings and this is one empty-array check.
         if main.window.isVisible { main.updateLeakBadges(rows: rows) }
+        // nil for every row unless a RAM view has had a sweep land; a coalition row has no pids and stays nil.
+        for r in rows { r.swappedBytes = r.app.flatMap { swapSampler.bytes(forPids: $0.pids) } }
         sortRows()
 
         refreshTable()
@@ -2753,6 +2760,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         guard !lens.isPerProcess, let sys = lastSystem else { return }
         switch lens {
         case .resources:
+            let measured = rows.compactMap { r in r.swappedBytes.map { (name: r.name, bytes: $0) } }
+            resourcesPane.swappedApps = measured.isEmpty ? nil : measured
             resourcesPane.update(sys, power: lastSnapshot)
         case .network:
             // Only refreshed while the pane is actually visible: nettop blocks for

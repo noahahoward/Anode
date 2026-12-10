@@ -15,6 +15,8 @@ final class BottomContextTests: XCTestCase {
         XCTAssertEqual(BottomContext.forSortKey("gputime"), .gpu)
         XCTAssertEqual(BottomContext.forSortKey("memPct"), .memory)
         XCTAssertEqual(BottomContext.forSortKey("mem"), .memory)
+        // The swap sweep runs while the bottom is on Memory, so sorting by its own column must not turn it off.
+        XCTAssertEqual(BottomContext.forSortKey("swapped"), .memory)
     }
 
     /// The battery columns stay on battery, including the one that names the GPU.
