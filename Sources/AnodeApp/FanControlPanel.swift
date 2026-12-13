@@ -1443,7 +1443,7 @@ final class FanControlPanel: NSView {
 
         curveStatus.font = Palette.Font.sans(11)
         curveStatus.textColor = Palette.dim
-        curveStatus.maximumNumberOfLines = 3
+        curveStatus.maximumNumberOfLines = 6
 
         for sensor in FanCurveSensor.allCases { curveSensorPopup.addItem(withTitle: sensor.title) }
         curveSensorPopup.controlSize = .small
@@ -1649,7 +1649,11 @@ final class FanControlPanel: NSView {
                                     + "Update it (one password) before holding a temperature."
         }
         curveUpdateButton.isHidden = !needsUpdate
-        curveStatus.textColor = cannotWork ? Palette.critical : Palette.dim
+        // The safety rules that put the fans at full speed say so, first and in the warning colour: the person should
+        // never have to wonder why the fans are loud while the temperature they are holding is nowhere near.
+        let protection = on ? curveHost.controller?.protection : nil
+        if let protection { curveStatus.stringValue = protection.words + "\n" + curveStatus.stringValue }
+        curveStatus.textColor = cannotWork ? Palette.critical : (protection != nil ? Palette.warn : Palette.dim)
         if let i = FanCurveSensor.allCases.firstIndex(of: settings.fanCurveSensor),
            curveSensorPopup.indexOfSelectedItem != i { curveSensorPopup.selectItem(at: i) }
     }

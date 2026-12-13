@@ -167,7 +167,8 @@ final class FanHoldTests: XCTestCase {
         for s in 0...40 { p = percent(e.step(read(90), now: at(Double(s)))) }
         XCTAssertEqual(p, 100, accuracy: 0.001, "full by the chip's full-speed point, even gently, climbing from a start")
         var f = engine(target: 70, .gentle)
-        XCTAssertEqual(percent(f.step(read(96), now: t0)), 100, "the 95 degree ceiling is at once")
+        for s in 0...5 { _ = f.step(read(96), now: at(Double(s))) }
+        XCTAssertEqual(percent(f.step(read(96), now: at(6))), 100, "the 95 degree ceiling, held, is full speed within seconds")
         var g = engine(target: 70, .gentle)
         XCTAssertEqual(percent(g.step(read(60, pressure: .serious), now: t0)), 100)
     }
@@ -215,10 +216,12 @@ final class FanHoldTests: XCTestCase {
 
     func testFullSpeedIsReachedAtTheMaximumAndNotBeforeInAHurry() {
         var e = FanCurveEngine(limitC: 90, hold: FanHold(targetC: 60, aggressiveness: .gentle, maxC: 75))
-        // Under the maximum Gentle climbs slowly.
+        // Under the maximum the speed heads for the line from the target to the maximum (70 is about two thirds of the way
+        // from 60 to 75), but a chip that was already hot when the hold started climbs at the slow-start rate.
         var p = 0.0
         for s in 0...5 { p = percent(e.step(read(70), now: at(Double(s)))) }
-        XCTAssertLessThan(p, 15, "10 over the target, gentle: still low")
+        XCTAssertLessThanOrEqual(p, FanCurveEngine.startRisePercentPerSecond * 6 + 0.01, "not in a hurry")
+        XCTAssertLessThan(p, 60, "and not at the line yet")
         // At the maximum it climbs as fast as it is allowed (a slow start applies for the first minute).
         for s in 6...80 { p = percent(e.step(read(75), now: at(Double(s)))) }
         XCTAssertEqual(p, 100, accuracy: 0.01, "at the maximum: full speed")
@@ -238,7 +241,7 @@ final class FanHoldTests: XCTestCase {
         e.seed(percent: 0)
         var speeds: [Double] = []
         for s in 0...40 { speeds.append(percent(e.step(read(88), now: at(Double(s))))) }
-        XCTAssertLessThan(speeds[1], 6, "the first looks are small steps")
+        XCTAssertLessThanOrEqual(speeds[1], FanCurveEngine.startRisePercentPerSecond * 2 + 0.01, "the first looks are small steps")
         XCTAssertLessThan(speeds[5], 25)
         for (a, b) in zip(speeds, speeds.dropFirst()) {
             XCTAssertLessThanOrEqual(b - a, FanCurveEngine.startRisePercentPerSecond + 0.01, "no step bigger than the slow start allows")
@@ -337,8 +340,9 @@ final class FanHoldTests: XCTestCase {
             return top
         }
         let gentle = peak(.gentle), mid = peak(.mid), hard = peak(.hard)
-        XCTAssertGreaterThan(gentle, mid)
-        XCTAssertGreaterThan(mid, hard)
+        // The line from the target to the maximum catches a quick load whatever the setting; Hard is never worse.
+        XCTAssertGreaterThanOrEqual(gentle, mid)
+        XCTAssertGreaterThanOrEqual(mid, hard)
     }
 
     // MARK: How often it looks

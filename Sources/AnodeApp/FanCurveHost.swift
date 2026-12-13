@@ -103,6 +103,46 @@ final class LiveFanCurveEnvironment: FanCurveEnvironment {
 
     func notify(_ work: @escaping () -> Void) { DispatchQueue.main.async(execute: work) }
 
+    /// The hold's own record. One handle is kept open between looks (the loop's queue is the only writer), and the file
+    /// is cut back by `FanHoldTrace` when it grows past its cap. Any failure is silent: the record never gets in the way.
+    private var traceHandle: FileHandle?
+    private var traceFile: URL?
+
+    private func openTrace() {
+        guard let support = AnodeFiles.applicationSupport else { return }
+        let dir = support.appendingPathComponent("Anode", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent(FanHoldTrace.fileName)
+        if !FileManager.default.fileExists(atPath: file.path) {
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+        }
+        traceFile = file
+        traceHandle = try? FileHandle(forWritingTo: file)
+    }
+
+    func trace(_ line: String) {
+        guard let data = (line + "\n").data(using: .utf8) else { return }
+        if traceHandle == nil { openTrace() }
+        guard let handle = traceHandle else { return }
+        do {
+            let size = try handle.seekToEnd()
+            if size > UInt64(FanHoldTrace.maxBytes), let file = traceFile {
+                // Cut back to the newest lines. The handle is write-only, so the file is read and rewritten whole, and
+                // opened again.
+                try? handle.close()
+                traceHandle = nil
+                let whole = (try? Data(contentsOf: file)) ?? Data()
+                try FanHoldTrace.trimmed(whole).write(to: file, options: .atomic)
+                openTrace()
+                _ = try traceHandle?.seekToEnd()
+            }
+            try traceHandle?.write(contentsOf: data)
+        } catch {
+            try? traceHandle?.close()
+            traceHandle = nil
+        }
+    }
+
     func appendEvidence(_ line: String) {
         guard let support = AnodeFiles.applicationSupport else { return }
         let dir = support.appendingPathComponent("Anode", isDirectory: true)

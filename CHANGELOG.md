@@ -7,6 +7,13 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.37.0 — 2026-12-12
+- Holding a temperature: the fans now follow a straight line from your target (fans just on) to your full-speed temperature (fans at 100%), so a chip that is 79 °C on a 65 to 90 hold gets about half speed at once, whatever the Gentle, Mid or Hard setting. The setting decides how much more than the line the fans add to bring the chip back.
+- A load that arrives suddenly no longer sends the fans from stopped to a high speed in one step. Each look moves them up by at most one second's worth of the 20 points a second limit, even when the chip was cool and only looked at every few seconds. The slow first-minute climb is only for a chip that is already hot when the hold starts.
+- If the hottest part of the chip stays over 95 °C for two seconds the fans climb to full speed (about two seconds from stopped), and they start coming down as soon as it is under 95 °C again, not only once the whole chip is under your target.
+- The Fans tab now says so, in the warning colour, when the hottest die over its limit (or macOS reporting serious thermal pressure) is why the fans are at full speed.
+- While the hold is on Anode keeps a record of every look it takes (temperatures, the hottest sensors, what it asked the fans to do and why, and any look that came late) in `fan-hold.log` in its Application Support folder, cut back to the last day or so.
+
 ## 1.36.0 — 2026-12-09
 - Processes tab: a new Swapped column shows how much of each app's memory is swapped out or compressed, added up across the app's processes, so you can see which apps are holding the swap. Sort by it to rank them.
 - Resources, Memory: a new "Most swapped or compressed" list names the eight apps holding the most.

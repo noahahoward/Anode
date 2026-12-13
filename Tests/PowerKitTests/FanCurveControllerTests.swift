@@ -62,6 +62,8 @@ final class FakeCurveEnvironment: FanCurveEnvironment {
     func runSync(_ work: () -> Void) { work() }
     func notify(_ work: @escaping () -> Void) { work() }
     func appendEvidence(_ line: String) { evidence.append(line) }
+    var traces: [String] = []
+    func trace(_ line: String) { traces.append(line) }
 
     func schedule(after seconds: TimeInterval, leeway: TimeInterval, _ tick: @escaping () -> Void) -> FanCurveCancellable {
         let t = FakeCurveToken()
@@ -236,7 +238,8 @@ final class FanCurveControllerTests: XCTestCase {
         XCTAssertEqual(env.liveTimer?.after ?? 0, 1, accuracy: 0.001)
     }
 
-    // Sent at once, and eased: the slow start allows no more than 4 points in the second that passed.
+    // Sent at once, and eased: a chip that heats up after the hold started rises at the normal limit, no more than 20
+    // points in the second that passed (the slow start is only for a chip that was already hot when the hold began).
     func testAChangedTargetIsSentAtOnceAndEasedIn() throws {
         try make()
         controller.start()
@@ -244,7 +247,7 @@ final class FanCurveControllerTests: XCTestCase {
         env.fire(after: 1)
         XCTAssertEqual(env.fakeWire.leased.count, 2)
         XCTAssertGreaterThan(env.fakeWire.leased[1].0.rpm, 2316)
-        XCTAssertLessThanOrEqual(env.fakeWire.leased[1].0.rpm, rpm(at: 4.01))
+        XCTAssertLessThanOrEqual(env.fakeWire.leased[1].0.rpm, rpm(at: 20.01))
     }
 
     func testTwoFansWithDifferentRangesGetTheirOwnRpmForTheSamePercent() throws {
@@ -260,6 +263,45 @@ final class FanCurveControllerTests: XCTestCase {
         XCTAssertGreaterThan(p, 0)
     }
 
+    // The flight recorder: a start line, then one line for every look, with what was seen and why.
+    func testEveryLookIsRecordedWithWhatWasSeen() throws {
+        try make()
+        env.dies = [("Tp01", 60), ("Tp02", 62), ("Tg01", 58)]
+        controller.start()
+        XCTAssertTrue(env.traces.first?.contains(" event start ") ?? false, "\(env.traces)")
+        let looks = env.traces.filter { $0.contains(" look ") }
+        XCTAssertEqual(looks.count, 1)
+        let line = looks[0]
+        XCTAssertTrue(line.contains("peak=62.0"), line)
+        XCTAssertTrue(line.contains("top=Tp02:62.0,Tp01:60.0,Tg01:58.0"), line)
+        XCTAssertTrue(line.contains("pressure=nominal"), line)
+        env.fire(after: 5)
+        XCTAssertEqual(env.traces.filter { $0.contains(" look ") }.count, 2)
+        controller.stop(releasing: true)
+        XCTAssertTrue(env.traces.last?.contains(" event stop ") ?? false, "\(env.traces)")
+    }
+
+    func testTheTraceFlagsALookThatCameLate() throws {
+        try make()
+        controller.start()
+        env.fire(after: 40)                             // planned 5 s, came 40 s later
+        XCTAssertTrue(env.traces.last?.contains("LATE+") ?? false, "\(env.traces)")
+    }
+
+    // The Fans tab must be able to say why the fans are loud while the held temperature is far off.
+    func testTheHottestDieOverItsLimitIsNamedAsTheReasonForFullSpeed() throws {
+        try make(curveSensor: .cpuAverage)
+        env.dies = [("Tp01", 60), ("Tp02", 60), ("Tg01", 60)]
+        controller.start()
+        XCTAssertNil(controller.protection)
+        env.dies = [("Tp01", 60), ("Tp02", 60), ("Tg01", 98)]
+        env.fire(after: 1)
+        XCTAssertEqual(controller.protection, .hotDie(peakC: 98))
+        env.dies = [("Tp01", 60), ("Tp02", 60), ("Tg01", 60)]
+        env.fire(after: 1)
+        XCTAssertNil(controller.protection, "and it is gone as soon as the die is under its limit")
+    }
+
     func testTheChosenSensorIsTheOneFollowed() throws {
         try make(curveSensor: .cpuAverage)
         env.dies = [("Tp01", 60), ("Tp02", 60), ("Tg01", 90)]          // the GPU is hot, the CPU is not
@@ -268,6 +310,9 @@ final class FanCurveControllerTests: XCTestCase {
         // But the ceiling always looks at the hottest die: at 95 the answer is full speed whatever was chosen.
         env.dies = [("Tp01", 60), ("Tp02", 60), ("Tg01", 96)]
         env.fire(after: 1)
+        env.fire(after: 1)
+        env.fire(after: 1)                              // one look is not enough; two seconds of it is
+        for _ in 0..<4 { env.fire(after: 1) }           // and then a quick climb, not a step
         XCTAssertEqual(env.fakeWire.leased.last?.0.rpm, 7826)
     }
 

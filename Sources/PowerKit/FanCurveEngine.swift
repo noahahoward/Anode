@@ -12,7 +12,7 @@ public enum FanThermalPressure: Int, Comparable {
 public struct FanCurveInput: Equatable {
     /// The figure the person chose to follow (hottest die, CPU average or GPU average); nil when unreadable.
     public var selectedC: Double?
-    /// The hottest die whatever was chosen: the engine's ceiling always looks at the hot spot.
+    /// The hottest die whatever was chosen: the engine's ceiling looks at the hot spot.
     public var peakDieC: Double?
     /// How old the reading is.
     public var age: TimeInterval
@@ -63,6 +63,10 @@ public struct FanCurveEngine {
 
     /// At or above this on the hottest die the answer is 100%, whatever the hold or the chip table says.
     public static let ceilingC: Double = 95
+    /// The ceiling must hold this long before it is full speed at once. One die key can read high for a single look
+    /// (a sensor glitch, a core's brief spike) while the chip is nowhere near it; a real climb to 95 °C is still there
+    /// a second later. The first look at it makes the next one come a second later.
+    public static let ceilingConfirmSeconds: TimeInterval = 2
     /// A reading older than this is not a reading.
     public static let staleAfter: TimeInterval = 8
     /// After a lost sensor, readings must stay good this long before the hold takes the fans again.
@@ -73,6 +77,9 @@ public struct FanCurveEngine {
     /// hot chip works up to speed and does not send the fans straight to it.
     public static let startRampSeconds: TimeInterval = 60
     public static let startRisePercentPerSecond: Double = 4
+    /// The fastest the speed climbs when the die ceiling is confirmed: two seconds from nothing to full, a ramp and not a
+    /// step. (Serious thermal pressure from macOS is still full speed at once.)
+    public static let emergencyRisePercentPerSecond: Double = 50
     /// Closer than this to where it is going, the speed is simply there.
     public static let easeSnapPercent: Double = 0.25
     /// Readings outside this are dead slots and decode errors, not temperatures (see `DieTemperatureFilter`).
@@ -93,6 +100,8 @@ public struct FanCurveEngine {
     public static let holdMaxStepSeconds: TimeInterval = 10
     /// The speed covers 63% of the way to where it is going in this many seconds, so a change is complete in about five.
     public static let holdEaseSeconds: Double = 1.5
+    /// The most time a single look can count for when the speed goes up (see the rise in `step`).
+    public static let riseStepMaxSeconds: TimeInterval = 1
     /// No fall is faster than this, so full speed comes down over about 30 seconds.
     public static let holdFallPercentPerSecond: Double = 100.0 / 30.0
 
@@ -117,9 +126,25 @@ public struct FanCurveEngine {
     private var startPercent: Double?
     /// When the hold took the fans (the start of the slow climb).
     private var startedAt: Date?
+    /// The chip was already over the target when the hold took the fans: only then is the first minute a slow climb. A
+    /// chip that heats up after the hold has started gets the normal rise at once.
+    private var startedHot = false
+    /// An emergency (the die ceiling, or serious pressure) is on, and what the hold's own speed was when it began. The
+    /// emergency winds the speed to full; when it ends the hold goes back to what it was asking for, so the fans start
+    /// coming down as soon as the hottest die is under its limit, and not only once the whole chip is under the target.
+    private var inEmergency = false
+    private var integralBeforeEmergency = 0.0
+    /// Since when the hottest die (or the chosen sensor) has been at the ceiling without a break (nil while it is not).
+    private var ceilingSince: Date?
 
     /// The fans are still on their way to the speed that is wanted, so the next look should not wait.
     public private(set) var isEasing = false
+
+    /// Why the last look came out as it did, for the trace: "hold", "ceiling-suspect" (a first look at the ceiling),
+    /// "emergency-pressure", "emergency-ceiling", "release-noSensor" or "release-settling".
+    public private(set) var note = "hold"
+    /// The speed the hold wanted at the last look, before the rise and fall limits (what `.hold` was on its way to).
+    public private(set) var wantedPercent = 0.0
 
     public init(limitC: Double, hold: FanHold) {
         self.limitC = limitC
@@ -146,6 +171,10 @@ public struct FanCurveEngine {
         holding = false
         coolSince = nil
         startedAt = nil
+        startedHot = false
+        inEmergency = false
+        integralBeforeEmergency = 0
+        ceilingSince = nil
         isEasing = false
     }
 
@@ -153,9 +182,17 @@ public struct FanCurveEngine {
         let selected = input.selectedC.flatMap { Self.plausible.contains($0) ? $0 : nil }
         let peak = input.peakDieC.flatMap { Self.plausible.contains($0) ? $0 : nil }
         let good = selected != nil && input.age >= 0 && input.age <= Self.staleAfter
-        let emergency = input.pressure >= .serious
-            || (peak.map { $0 >= Self.ceilingC } ?? false)
+        let atCeiling = (peak.map { $0 >= Self.ceilingC } ?? false)
             || (good && (selected.map { $0 >= Self.ceilingC } ?? false))
+        if atCeiling {
+            if ceilingSince == nil { ceilingSince = now }
+        } else {
+            ceilingSince = nil
+        }
+        let ceilingConfirmed = ceilingSince.map { now.timeIntervalSince($0) >= Self.ceilingConfirmSeconds } ?? false
+        let emergency = input.pressure >= .serious || ceilingConfirmed
+        // A first look at the ceiling is not yet an emergency: look again in a second rather than in five.
+        let ceilingSuspect = atCeiling && !emergency
 
         if good {
             if goodSince == nil { goodSince = now }
@@ -164,17 +201,37 @@ public struct FanCurveEngine {
         }
 
         isEasing = false
+        note = ceilingSuspect ? "ceiling-suspect" : "hold"
         if emergency {
-            current = 100
-            integral = 100
+            let pressureNow = input.pressure >= .serious
+            note = pressureNow ? "emergency-pressure" : "emergency-ceiling"
+            wantedPercent = 100
+            // macOS saying serious is full speed at once. A confirmed die ceiling is full speed by a fast climb (two
+            // seconds from nothing), so even the last stretch is a ramp: by the time a die is at 95 the hold has already
+            // been climbing for seconds, and the fans are never asked for a step.
+            let held = current ?? startPercent ?? 0
+            let seconds = min(max(0, lastAt.map { now.timeIntervalSince($0) } ?? 1), Self.riseStepMaxSeconds)
+            let next = pressureNow ? 100 : min(100, held + Self.emergencyRisePercentPerSecond * seconds)
+            startPercent = nil
+            if startedAt == nil { startedAt = now }
+            if !inEmergency { inEmergency = true; integralBeforeEmergency = integral }
+            current = next
+            integral = max(integral, next)
             holding = true
             lastAt = now
+            isEasing = next < 100
             // A good reading during an emergency is the sensor being back: there is nothing left to settle.
             if good { lostSensor = false } else { lostSensor = true }
-            return .hold(percent: 100)
+            return .hold(percent: next)
+        }
+
+        if inEmergency {
+            inEmergency = false
+            integral = integralBeforeEmergency
         }
 
         guard good, let temperature = selected else {
+            note = "release-noSensor"
             lostSensor = true
             current = nil
             lastAt = nil
@@ -185,6 +242,7 @@ public struct FanCurveEngine {
             // At or past the maximum the hold is at full speed anyway: waiting would hand a hot chip to macOS.
             let hot = temperature >= fullSpeedC
             guard hot || (goodSince.map { now.timeIntervalSince($0) >= Self.settleAfterLoss } ?? false) else {
+                note = "release-settling"
                 return .release(.settling)
             }
             lostSensor = false
@@ -201,14 +259,16 @@ public struct FanCurveEngine {
             holding = (current ?? 0) > 0
             startPercent = nil
             startedAt = now
+            startedHot = temperature > hold.targetC
             coolSince = nil
         }
         let elapsed = lastAt.map { max(0, now.timeIntervalSince($0)) } ?? 1
-        let slowStart = startedAt.map { now.timeIntervalSince($0) < Self.startRampSeconds } ?? false
+        let slowStart = startedHot && (startedAt.map { now.timeIntervalSince($0) < Self.startRampSeconds } ?? false)
         let riseCap = slowStart ? Self.startRisePercentPerSecond : Self.risePercentPerSecond
         let target = max(holdSpeed(temperature: temperature, seconds: min(elapsed, Self.holdMaxStepSeconds),
                                    riseCap: riseCap, now: now),
                          tooHotToStop ? 1 : 0)
+        wantedPercent = target
         var next: Double
         if let held = current, target < held {
             // Eased, and never faster than the fall: the speed drifts down.
@@ -219,14 +279,18 @@ public struct FanCurveEngine {
             // Eased: a share of the gap that grows with the time since the last look, so the same rise made of many
             // short looks or a few long ones comes to the same place, and never a jump of the whole gap at once.
             let gap = target - held
-            let step = min(gap * (1 - exp(-elapsed / Self.holdEaseSeconds)), riseCap * elapsed)
+            // A rise is worth at most one second of the limit however long it was since the last look: a cool chip is
+            // looked at every five seconds, and five seconds of a 20 point limit is a jump of 100. Once the fans are
+            // moving the next look is a second away (`isEasing`), so the climb still goes at the limit, as a climb.
+            let riseSeconds = min(elapsed, Self.riseStepMaxSeconds)
+            let step = min(gap * (1 - exp(-riseSeconds / Self.holdEaseSeconds)), riseCap * riseSeconds)
             next = gap - step < Self.easeSnapPercent ? target : held + step
         } else {
             next = target
         }
         // The easing can land between 0 and 1 where the fans must be on: on is on.
         if tooHotToStop { next = max(next, 1) }
-        isEasing = abs(next - target) > 0.01
+        isEasing = abs(next - target) > 0.01 || ceilingSuspect
         current = next
         lastAt = now
         // 0 is stopped. Anything above 0 is at least the fans' minimum, so coming back on is a jump, and a fan coming
@@ -258,7 +322,15 @@ public struct FanCurveEngine {
             let rate = min(Self.holdFallPercentPerSecond, hold.aggressiveness.fallGain * (-over - band))
             integral = max(0, integral - rate * seconds)
         }
-        var wanted = integral
+        // Over the target the speed is never less than the straight line from the target (nothing) to the maximum (full
+        // speed): 74 °C on a 65 to 90 hold is a third of the range, whatever the load took to get there. The rate above
+        // only decides how much more than that it takes to bring the chip back, so a quick burst cannot run the chip
+        // far past the target on a slow gain. The line sets the integral too, so the speed does not fall back through it.
+        var line = 0.0
+        if over > band, fullSpeedC > hold.targetC + band {
+            line = min(100, (temperature - (hold.targetC + band)) / (fullSpeedC - (hold.targetC + band)) * 100)
+        }
+        var wanted = max(integral, line)
         if over < -Self.holdStopMarginC {
             if coolSince == nil { coolSince = now }
         } else {

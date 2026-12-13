@@ -25,7 +25,11 @@ final class FanCurveEngineTests: XCTestCase {
     func testOnlyTheCeilingAndSeriousPressureAreFullSpeedAtOnce() {
         var e = engine()
         _ = e.step(read(50), now: t0)
-        XCTAssertEqual(percent(e.step(read(96), now: at(1))), 100)
+        XCTAssertLessThan(percent(e.step(read(96), now: at(1))), 10, "the first look at it is not yet the answer")
+        let confirmed = percent(e.step(read(96), now: at(3)))
+        XCTAssertGreaterThan(confirmed, 40, "two seconds of it is full speed by a fast climb")
+        XCTAssertLessThan(confirmed, 100, "which is a ramp, not a step")
+        XCTAssertEqual(percent(e.step(read(96), now: at(4))), 100)
         var f = engine()
         _ = f.step(read(50), now: t0)
         XCTAssertEqual(percent(f.step(read(60, pressure: .serious), now: at(1))), 100)
@@ -34,7 +38,47 @@ final class FanCurveEngineTests: XCTestCase {
     func testTheCeilingLooksAtTheHotSpotWhateverWasChosen() {
         var e = engine()
         _ = e.step(read(50), now: t0)
-        XCTAssertEqual(percent(e.step(read(60, peak: 95.0), now: at(1))), 100)
+        _ = e.step(read(60, peak: 95.0), now: at(1))
+        _ = e.step(read(60, peak: 95.0), now: at(3))
+        XCTAssertEqual(percent(e.step(read(60, peak: 95.0), now: at(5))), 100)
+    }
+
+    // One die key reading 95 for a single look, with the chip nowhere near the target, must not send the fans to 100%.
+    func testASingleHighReadingIsNotFullSpeedAndTheNextLookComesInASecond() {
+        var e = engine()
+        _ = e.step(read(50), now: t0)
+        XCTAssertLessThan(percent(e.step(read(50, peak: 97), now: at(5))), 10)
+        XCTAssertTrue(e.isEasing, "so the controller looks again in a second, not in five")
+        XCTAssertLessThan(percent(e.step(read(50, peak: 60), now: at(6))), 10, "gone: it was a glitch")
+        XCTAssertLessThan(percent(e.step(read(50, peak: 97), now: at(7))), 10, "and the two seconds start again")
+        XCTAssertLessThan(percent(e.step(read(50, peak: 60), now: at(8.5))), 10)
+    }
+
+    // A cool chip is looked at every five seconds. A burst between two looks must not be a jump of five seconds' worth of
+    // the rise limit: one look moves the fans at most what one second allows.
+    func testALongGapBeforeALookIsNotAJump() {
+        var e = engine()
+        for s in 0...61 { _ = e.step(read(40), now: at(Double(s))) }       // running, cool, past the slow start
+        let before = percent(e.step(read(40), now: at(62)))
+        let after = percent(e.step(read(88), now: at(67)))                  // five seconds on, 88 °C
+        XCTAssertLessThanOrEqual(after - before, 20.001, "five seconds of gap is still one second of rise")
+        XCTAssertTrue(e.isEasing, "so the next look is a second away")
+    }
+
+    func testTheNoteSaysWhyTheLastLookCameOutAsItDid() {
+        var e = engine()
+        _ = e.step(read(50), now: t0)
+        XCTAssertEqual(e.note, "hold")
+        _ = e.step(read(50, peak: 97), now: at(1))
+        XCTAssertEqual(e.note, "ceiling-suspect")
+        _ = e.step(read(50, peak: 97), now: at(3))
+        XCTAssertEqual(e.note, "emergency-ceiling")
+        var p = engine()
+        _ = p.step(read(50, pressure: .serious), now: t0)
+        XCTAssertEqual(p.note, "emergency-pressure")
+        var n = engine()
+        _ = n.step(read(nil), now: t0)
+        XCTAssertEqual(n.note, "release-noSensor")
     }
 
     func testSeriousAndCriticalPressureAreFullSpeedAndFairOnlyKeepsTheFansOn() {
@@ -53,11 +97,16 @@ final class FanCurveEngineTests: XCTestCase {
 
     func testAfterAnEmergencyTheSpeedComesDownSlowlyAndOnlyOnceTheChipIsBackAtTheTarget() {
         var e = engine()
-        XCTAssertEqual(percent(e.step(read(97), now: t0)), 100)
-        XCTAssertEqual(percent(e.step(read(80), now: at(10))), 100, "still over the target: stays at full speed")
+        for s in 0...5 { _ = e.step(read(97), now: at(Double(s))) }
+        XCTAssertEqual(percent(e.step(read(97), now: at(6))), 100)
+        // The die is back under its limit while the chip is still hot: the fans start down at once, at the fall limit, to
+        // what the hold asks for at 80 °C (a bit over half), and never in a step.
+        let down = percent(e.step(read(80), now: at(8)))
+        XCTAssertLessThan(down, 100, "coming down already")
+        XCTAssertGreaterThan(down, 90, "at its own pace")
         let p = percent(e.step(read(60), now: at(20)))
-        XCTAssertLessThan(p, 100)
-        XCTAssertGreaterThan(p, 60, "and it comes down at its own pace")
+        XCTAssertLessThan(p, down)
+        XCTAssertGreaterThan(p, 30, "and it keeps coming down at its own pace")
     }
 
     // MARK: A missing, stale or implausible reading gives the fans back
@@ -93,7 +142,8 @@ final class FanCurveEngineTests: XCTestCase {
         var e = engine()
         _ = e.step(read(40), now: t0)
         XCTAssertEqual(e.step(read(nil), now: at(5)), .release(.noSensor))
-        XCTAssertEqual(percent(e.step(read(97), now: at(6))), 100)
+        _ = e.step(read(97), now: at(6))
+        XCTAssertGreaterThan(percent(e.step(read(97), now: at(8))), 40, "taken at once, and climbing: not released")
     }
 
     // Back at the maximum: waiting 10 s would hand a hot chip to macOS, so the hold takes the fans at once, climbing
@@ -113,9 +163,10 @@ final class FanCurveEngineTests: XCTestCase {
         var e = engine()
         _ = e.step(read(40), now: t0)
         _ = e.step(read(nil), now: at(5))
-        XCTAssertEqual(percent(e.step(read(97), now: at(6))), 100)
-        let p = percent(e.step(read(80), now: at(11)))
-        XCTAssertGreaterThan(p, 80, "still at full speed, not released")
+        _ = e.step(read(97), now: at(6))
+        _ = e.step(read(97), now: at(8))
+        let p = percent(e.step(read(80), now: at(13)))
+        XCTAssertGreaterThan(p, 40, "still holding, not released")
     }
 
     func testResetMakesTheNextReadingTheFirst() {

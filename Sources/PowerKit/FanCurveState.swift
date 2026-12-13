@@ -14,6 +14,26 @@ public enum FanCurveUnavailable: Equatable {
     case fanless
 }
 
+/// Why the fans are at full speed regardless of the temperature held: the safety rules that outrank the hold.
+public enum FanCurveProtection: Equatable {
+    /// The hottest die is at or over the ceiling (`FanCurveEngine.ceilingC`).
+    case hotDie(peakC: Double)
+    /// macOS reports serious or critical thermal pressure.
+    case thermalPressure
+
+    public var words: String {
+        switch self {
+        case .hotDie(let peakC):
+            return "The hottest part of the chip is at \(Int(peakC.rounded())) °C, over the "
+                 + "\(Int(FanCurveEngine.ceilingC)) °C limit. The fans are at full speed to protect it, "
+                 + "whatever temperature is being held."
+        case .thermalPressure:
+            return "macOS says the Mac is under serious thermal pressure. The fans are at full speed to cool it, "
+                 + "whatever temperature is being held."
+        }
+    }
+}
+
 /// What the Fans tab says about the hold, one plain sentence each.
 public enum FanCurveState: Equatable {
     case off

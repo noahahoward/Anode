@@ -51,6 +51,12 @@ protocol FanCurveEnvironment: AnyObject {
     /// Tell whoever draws the state (the main thread in the real one).
     func notify(_ work: @escaping () -> Void)
     func appendEvidence(_ line: String)
+    /// One line of the hold's own record (`FanHoldTrace`). Never throws and never blocks the loop for long.
+    func trace(_ line: String)
+}
+
+extension FanCurveEnvironment {
+    func trace(_ line: String) {}
 }
 
 final class FanCurveController {
@@ -74,6 +80,9 @@ final class FanCurveController {
     private var lastSent: [Int: Double] = [:]
     private var lastSentAt = Date.distantPast
     private var lastPressure: FanThermalPressure = .nominal
+    /// For the trace: when the last look was, and how long the loop planned to wait for this one.
+    private var lastLookAt: Date?
+    private var plannedWait: TimeInterval?
 
     private let stateLock = NSLock()
     private var currentState: FanCurveState = .off
@@ -87,6 +96,23 @@ final class FanCurveController {
     }
 
     private var shownTemperature: Double?
+    private var shownProtection: FanCurveProtection?
+
+    /// Why the fans are at full speed regardless of the held temperature (the hottest die over its limit, or macOS under
+    /// serious thermal pressure); nil when nothing outranks the hold.
+    var protection: FanCurveProtection? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return shownProtection
+    }
+
+    private func setProtection(_ new: FanCurveProtection?) {
+        stateLock.lock()
+        let changed = shownProtection != new
+        shownProtection = new
+        stateLock.unlock()
+        guard changed else { return }
+        env.notify { [weak self] in self?.onStateChange?() }
+    }
 
     /// The temperature the curve last followed, for the marker in the editor; nil when it has none.
     var followedTemperatureC: Double? {
@@ -128,13 +154,25 @@ final class FanCurveController {
             let now = fans.map { f in
                 f.currentRPM <= 0 ? 0 : max(1, (f.currentRPM - f.minRPM) / (f.maxRPM - f.minRPM) * 100)
             }
-            if let top = now.max() { engine.seed(percent: top) }
+            let top = now.max()
+            if let top { engine.seed(percent: top) }
             active = true
+            lastLookAt = nil
+            plannedWait = nil
+            env.trace(FanHoldTrace.event(
+                "start chip=\(env.chip) target=\(settings.fanHold.targetC) maxC=\(engine.fullSpeedC) "
+                + "gain=\(settings.fanHold.aggressiveness.rawValue) sensor=\(settings.fanCurveSensor.rawValue) "
+                + "seed=\(top.map { String(format: "%.1f", $0) } ?? "-") fans=\(fans.count)", at: env.now()))
             set(.starting)
             // The observers are cheap and wait for the notices whether or not the helper answers yet.
             pressureWatch = env.observePressure { [weak self] in self?.env.run { self?.pressureChanged() } }
             sleepWatch = env.observeSleep(
-                will: { [weak self] in self?.env.run { self?.timer?.cancel(); self?.timer = nil } },
+                will: { [weak self] in
+                    self?.env.run {
+                        self?.env.trace(FanHoldTrace.event("sleep", at: self?.env.now() ?? Date()))
+                        self?.timer?.cancel(); self?.timer = nil
+                    }
+                },
                 did: { [weak self] in self?.env.run { self?.wokeUp() } })
             env.wire.connect { [self] ok in env.run { self.connected(ok) } }
         }
@@ -182,6 +220,8 @@ final class FanCurveController {
     }
 
     private func shutDown(releasing: Bool) {
+        env.trace(FanHoldTrace.event("stop releasing=\(releasing) held=\(held)", at: env.now()))
+        setProtection(nil)
         timer?.cancel(); timer = nil
         pressureWatch?.cancel(); pressureWatch = nil
         sleepWatch?.cancel(); sleepWatch = nil
@@ -199,6 +239,7 @@ final class FanCurveController {
     // MARK: The loop
 
     private func arm(after seconds: TimeInterval) {
+        plannedWait = seconds
         timer?.cancel()
         timer = env.schedule(after: seconds, leeway: seconds * 0.25) { [weak self] in
             self?.env.run { self?.tick() }
@@ -223,7 +264,10 @@ final class FanCurveController {
         }
 
         let now = env.now()
-        let summary = dies.update(env.readDies(), now: now)
+        let planned = plannedWait
+        plannedWait = nil
+        let readings = env.readDies()
+        let summary = dies.update(readings, now: now)
         let selected: Double?
         switch settings.fanCurveSensor {
         case .hottestDie: selected = summary.peak
@@ -236,19 +280,40 @@ final class FanCurveController {
         var interval = FanCurveCadence.interval(selectedC: selected, previousC: previousC, hold: engine.hold)
         previousC = selected
 
+        let pressure = input.pressure
         let decision = engine.step(input, now: now)
+        if pressure >= .serious {
+            setProtection(.thermalPressure)
+        } else if let peak = summary.peak, peak >= FanCurveEngine.ceilingC {
+            setProtection(.hotDie(peakC: peak))
+        } else {
+            setProtection(nil)
+        }
         // While the speed is still on its way (a hold's smooth change) it is looked at every second, so each second's
         // step is small and the fans never move in jumps.
         if engine.isEasing { interval = min(interval, FanCurveCadence.hottest) }
+        let nextWait: TimeInterval
+        let outcome: String
         switch decision {
         case .hold(let percent):
             hold(percent, interval: interval, now: now)
             arm(after: interval)
+            nextWait = interval
+            outcome = String(format: "hold %.1f", percent)
         case .release(let why):
             if held { env.wire.send(.releaseFans) { _ in }; held = false; lastSent = [:] }
             set(.waiting(why))
             arm(after: FanCurveCadence.cool)
+            nextWait = FanCurveCadence.cool
+            outcome = "release \(why)"
         }
+        let top = readings.filter { $0.value.isFinite }.sorted { $0.value > $1.value }.prefix(3).map { (key: $0.key, value: $0.value) }
+        env.trace(FanHoldTrace.line(FanHoldTrace.Look(
+            at: now, sinceLast: lastLookAt.map { now.timeIntervalSince($0) }, planned: planned,
+            sensor: settings.fanCurveSensor.rawValue, selectedC: selected, peakC: summary.peak,
+            cpuC: summary.cpuMean, gpuC: summary.gpuMean, top: Array(top), pressure: pressure, outcome: outcome,
+            note: engine.note, wantedPercent: engine.wantedPercent, next: nextWait)))
+        lastLookAt = now
     }
 
     private func hold(_ percent: Double, interval: TimeInterval, now: Date) {
@@ -276,6 +341,7 @@ final class FanCurveController {
         if reply.ok {
             set(.running(percent: lastPercent))
         } else {
+            env.trace(FanHoldTrace.event("helper refused or did not answer a target", at: env.now()))
             held = false
             lastSent = [:]
             needsReconnect = true
@@ -288,6 +354,7 @@ final class FanCurveController {
         let now = env.pressure()
         guard now != lastPressure else { return }
         lastPressure = now
+        env.trace(FanHoldTrace.event("thermalState=\(now.label)", at: env.now()))
         if now != .nominal {
             env.appendEvidence(FanCurveEvidence.line(chip: env.chip, peakDieC: lastPeakC, pressure: now, at: env.now()))
         }
@@ -296,6 +363,7 @@ final class FanCurveController {
 
     private func wokeUp() {
         guard active else { return }
+        env.trace(FanHoldTrace.event("wake", at: env.now()))
         dies = DieSummary()
         lastSent = [:]
         tick()

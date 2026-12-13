@@ -33,4 +33,12 @@ final class FanCurveStateTests: XCTestCase {
     func testOnlyRunningIsHolding() {
         for s in all { XCTAssertEqual(s.isHolding, { if case .running = s { return true } else { return false } }(), "\(s)") }
     }
+
+    func testTheSafetyRulesSayWhyTheFansAreAtFullSpeed() {
+        let hot = FanCurveProtection.hotDie(peakC: 99.2).words
+        XCTAssertTrue(hot.contains("99 °C"), hot)
+        XCTAssertTrue(hot.contains("95 °C"), hot)
+        XCTAssertTrue(hot.contains("full speed"), hot)
+        XCTAssertTrue(FanCurveProtection.thermalPressure.words.contains("thermal pressure"))
+    }
 }
