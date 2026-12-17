@@ -8,6 +8,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     /// The shelf's material: Liquid Glass where the system has it (the real Dock's own), a blurred vibrancy view before that.
     private let effect: NSView = DockReplicaPanel.makeShelfMaterial()
     private let container = NSView()
+    private let rim = DockGlassRim()
     private var panel: NSPanel?
     private let label = DockLabelPanel()
     private var ordered: [TaskbarItem] = []
@@ -35,6 +36,7 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     init() {
         container.addSubview(effect)
+        container.addSubview(rim)
         container.addSubview(view)
         view.onDividerBegin = { [weak self] point in self?.dividerBegan(at: point) }
         view.onDividerDrag = { [weak self] point, final in self?.dividerDragged(to: point, final: final) }
@@ -64,9 +66,7 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     private static func makeShelfMaterial() -> NSView {
         if #available(macOS 26, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            return glass
+            return DockGlassView()
         }
         let v = NSVisualEffectView()
         v.material = .hudWindow
@@ -232,6 +232,9 @@ final class DockReplicaPanel: TaskbarDisplay {
         let shelf = result.shelf.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
         if effect.frame != shelf { effect.frame = shelf }
         Self.setCorner(effect, radius: DockReplicaMetrics.cornerReach(thickness: shelf.height) / 1.25)
+        rim.frame = shelf
+        rim.cornerRadius = DockReplicaMetrics.cornerReach(thickness: shelf.height) / 1.25
+        rim.isHidden = !(effect is DockGlassRimHost)
         view.tile = result.tile
         view.orientation = preferences.orientation
         view.slots = result.slots.map {

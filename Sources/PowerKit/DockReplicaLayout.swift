@@ -48,13 +48,17 @@ public enum DockReplicaLayout {
             return out
         }
         func total(_ e: CGFloat) -> CGFloat { 2 * DockReplicaMetrics.endPadding(tile: e) + lengths(e).reduce(0, +) }
+        // The eye is Anode's own, not the real Dock's: it never makes the tiles shrink. Only the real Dock's row is held to the limit.
+        func realTotal(_ e: CGFloat) -> CGFloat {
+            total(e) - (hasEye ? DockReplicaMetrics.itemLength(tile: e) * eyeShare : 0)
+        }
 
         var e = tile
-        if total(e) > available {
+        if realTotal(e) > available {
             var lo: CGFloat = 1, hi = tile
             for _ in 0..<40 {
                 let mid = (lo + hi) / 2
-                if total(mid) > available { hi = mid } else { lo = mid }
+                if realTotal(mid) > available { hi = mid } else { lo = mid }
             }
             e = lo
         }

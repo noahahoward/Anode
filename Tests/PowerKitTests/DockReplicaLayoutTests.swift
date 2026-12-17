@@ -34,6 +34,17 @@ final class DockReplicaLayoutTests: XCTestCase {
         XCTAssertEqual(r.slots.last!.rect.maxX, r.shelf.maxX - 8, accuracy: 0.01)
     }
 
+    /// The eye is Anode's own: a row that fits the real Dock's limit keeps its tile size even though the eye makes the shelf longer.
+    func testTheEyeNeverMakesTheTilesShrink() {
+        let without = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 64, orientation: .bottom, screen: screen)
+        let narrow = CGRect(x: 0, y: 0, width: (without.shelf.width + 4) / DockReplicaMetrics.maxLengthShare, height: 900)
+        let fits = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 64, orientation: .bottom, screen: narrow)
+        let withEye = DockReplicaLayout.layout(items: items(), hasEye: true, tile: 64, orientation: .bottom, screen: narrow)
+        XCTAssertEqual(fits.tile, 64, accuracy: 0.01)
+        XCTAssertEqual(withEye.tile, fits.tile, accuracy: 0.01)
+        XCTAssertGreaterThan(withEye.shelf.width, fits.shelf.width)
+    }
+
     func testARowTooLongForTheScreenShrinksTheTileToTheRealDocksLimit() {
         // The real Dock at tile 128: the shelf is 0.9125 of the screen (1642.5 pt) and each tile slot 93.16 pt.
         let r = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 128, orientation: .bottom, screen: screen)

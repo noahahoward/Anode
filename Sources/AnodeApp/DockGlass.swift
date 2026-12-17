@@ -1,0 +1,155 @@
+import AppKit
+
+/// The Dock replica's shelf material, tuned to the real Dock's Liquid Glass (measured on macOS 27.3, dark appearance, against
+/// black, white, magenta, a checkerboard and gray ramps; docs/dock-replica-metrics.md "Glass"):
+/// - the backdrop is not blurred at all (the system's own glass blurs it by 5);
+/// - the face maps black to about 5 % and white to about 75 % of the range with a soft top (face matrix black 0.055, white 0.88,
+///   max luma 0.765) and a saturation of 1.2, which reproduces the measured gray ramp within a few levels;
+/// - the refraction at the rim is the system's own.
+/// The look is set through the glass layer's own filter inputs, which are not public: when a build of macOS lacks them nothing is
+/// changed and the shelf is the system's regular glass.
+@available(macOS 26, *)
+final class DockGlassView: NSGlassEffectView, DockGlassRimHost {
+    private static let tuned: [(String, Double)] = [
+        ("inputBlurRadius", 0),
+        ("inputFaceColorMatrixBlack", 0.055),
+        ("inputFaceColorMatrixWhite", 0.88),
+        ("inputFaceColorMatrixMaxLuma", 0.765),
+        ("inputFaceColorMatrixMaxLumaSDR", 0.765),
+        ("inputFaceColorMatrixSaturation", 1.2),
+    ]
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        style = .regular
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        tuneSoon()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        tuneSoon()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        tuneSoon()
+    }
+
+    private var timer: Timer?
+
+    /// The system builds the glass layers lazily and rebuilds them on some changes (a window shown again, a resize), restoring its
+    /// own values, so the look is checked every half second while the view is in a window and applied again when it was reset.
+    /// A check is a walk over a handful of layers and changes nothing once the filter already carries the look.
+    private func tuneSoon() {
+        guard timer == nil, window != nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tuneNow() }
+        timer?.tolerance = 0.25
+        tuneNow()
+    }
+
+    private func tuneNow() {
+        guard window != nil, let layer = layer else { timer?.invalidate(); timer = nil; return }
+        // Measured in the dark appearance only; the light one keeps the system's own look.
+        guard effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else { return }
+        let count = Self.tune(layer)
+        if count > 0 { FeatureLog.append("run.log", "dock glass: tuned \(count) glass filter(s)") }
+    }
+
+    /// Returns how many glass filters were changed.
+    @discardableResult
+    private static func tune(_ layer: CALayer) -> Int {
+        var changed = 0
+        if let filters = layer.filters, let index = filters.firstIndex(where: { isGlassBackground($0) }),
+           let old = filters[index] as? NSObject, !alreadyTuned(old) {
+            guard let cls = NSClassFromString("CAFilter") as? NSObject.Type,
+                  let fresh = cls.perform(NSSelectorFromString("filterWithType:"), with: "glassBackground")?
+                      .takeUnretainedValue() as? NSObject else { return 0 }
+            for key in (old.value(forKey: "inputKeys") as? [String]) ?? [] {
+                if let value = old.value(forKey: key) { fresh.setValue(value, forKey: key) }
+            }
+            for (key, value) in values() { fresh.setValue(value, forKey: key) }
+            var copy = filters
+            copy[index] = fresh
+            layer.filters = copy
+            changed += 1
+        }
+        for sub in layer.sublayers ?? [] { changed += tune(sub) }
+        return changed
+    }
+
+    private static func isGlassBackground(_ filter: Any) -> Bool {
+        ((filter as? NSObject)?.value(forKey: "type") as? String) == "glassBackground"
+    }
+
+    private static func alreadyTuned(_ filter: NSObject) -> Bool {
+        values().allSatisfy { key, value in
+            guard let now = (filter.value(forKey: key) as? NSNumber)?.doubleValue else { return false }
+            return abs(now - value) < 1e-6
+        }
+    }
+
+    /// The tuned inputs, with any a measuring session sets in the `dockGlassTuning` default (input name without the `input`
+    /// prefix, number) laid over them: lets the look be adjusted against the real Dock without a rebuild.
+    private static func values() -> [(String, Double)] {
+        var out = tuned
+        let extra = UserDefaults(suiteName: "dev.anode.app")?.dictionary(forKey: "dockGlassTuning") ?? [:]
+        for (key, value) in extra {
+            guard let number = (value as? NSNumber)?.doubleValue else { continue }
+            let full = "input" + key
+            if let i = out.firstIndex(where: { $0.0 == full }) { out[i].1 = number } else { out.append((full, number)) }
+        }
+        return out
+    }
+}
+
+/// Marks the shelf materials that are the tuned glass (the rim is drawn only on those).
+protocol DockGlassRimHost {}
+
+/// The glass's bright inner rim: a white line along the shelf's edge that fades inward over about 6 pt, measured on the real
+/// Dock the same on black and on white backdrops (so it is a white overlay of 52 % at the edge, 33 %, 11 %, then 9 % down to
+/// nothing, each step half a point). Drawn as stacked rounded borders so the corners follow the shelf's own curve.
+final class DockGlassRim: NSView {
+    private static let alphas: [CGFloat] = [0.52, 0.33, 0.115, 0.09, 0.07, 0.06, 0.045, 0.04, 0.028, 0.02, 0.02, 0.012, 0.005, 0.005]
+    private static let step: CGFloat = 0.5
+    /// The system's own glass already adds a little light at the edge over dark backdrops, so the measured overlay is taken at 88 %
+    /// (the real Dock's rim: black 132, white 224 at the first pixel; with the full overlay the replica read 157 and 224).
+    private static let strength: CGFloat = 0.88
+    private var rings: [CALayer] = []
+    var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        for alpha in Self.alphas {
+            let ring = CALayer()
+            ring.cornerCurve = .continuous
+            ring.borderWidth = Self.step
+            ring.borderColor = NSColor.white.withAlphaComponent(alpha * Self.strength).cgColor
+            layer?.addSublayer(ring)
+            rings.append(ring)
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, ring) in rings.enumerated() {
+            let inset = CGFloat(i) * Self.step
+            ring.frame = bounds.insetBy(dx: inset, dy: inset)
+            ring.cornerRadius = max(0, cornerRadius - inset)
+        }
+        CATransaction.commit()
+    }
+}

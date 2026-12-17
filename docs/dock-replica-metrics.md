@@ -85,3 +85,15 @@ The owner's Dock was exported first and re-imported afterwards (diff empty). Tes
 - Grid (opened through a popover in the Dock process): 1058 x 822 pt at (712, 241) for 61 files, its bottom at the tile's top; inner scroll area 1024 x 768 (17 pt inset), title (the folder's name, 13 pt, centred) 7 pt from the top, rows 128 pt apart and columns 128 pt apart (8 columns), icons about 66 x 88 with the name under each. Dark panel (about #202020), 16 pt corner, a 1 px lighter rim.
 - List: the system's own NSMenu (items 24 pt high, 152 wide, 178 wide menu), subfolders as submenus; the replica uses an NSMenu too.
 - Not measured: recents, stack contents' sort by date, the grid's size for few files, drag onto a stack.
+
+## Glass (measured 2026-12-17, macOS 27.3, dark appearance, tile 88)
+
+Method: a borderless window at the floating level covering the bottom 240 pt in solid magenta, black, white, an 8 pt checkerboard or a gray ramp; `screencapture -R` of the bottom 200 pt with the pointer parked at the screen's bottom edge (real Dock: Anode quit; replica: Anode running).
+
+- The real shelf does **not blur** the backdrop (checker squares stay crisp). Interior over black reads 13, over white 190, over magenta (241,89,249) reads (245,76,254).
+- Gray ramp, backdrop -> shelf: 40->49, 65->69, 89->87, 112->103, 132->118, 152->131, 172->144, 191->155, 209->166, 220->172, 243->183. A soft top, not a straight line. Saturation about 1.12-1.2.
+- The rim is a white overlay, the same over black and white: 52 % at the first pixel (0.5 pt), 33 %, 11.5 %, 9 %, 7 %, 6 %, 4.5 %, 4 %, 2.8 %, 2 %, 2 %, 1.2 %, 0.5 %, 0.5 %. Top and bottom edges alike. About 12 px (6 pt) of lensed backdrop inside it.
+- `NSGlassEffectView` (`.regular`) is the same layer stack the Dock uses (a `CABackdropLayer` with the `glassBackground` filter; its inputs are readable with `CAFilter.inputKeys`), but its defaults blur by 5 and read 26 over black / 158 over white. Setting `inputBlurRadius` 0, `inputFaceColorMatrixBlack` 0.055, `White` 0.88, `MaxLuma` and `MaxLumaSDR` 0.765, `Saturation` 1.2 gives 16 / 189 and the gray ramp within about 4 levels (`DockGlass.swift`). The system resets those inputs when it rebuilds the layers, so they are checked every 0.5 s.
+- `NSGlassEffectView.style = .clear` and the private `_variant` values do not match (no lensing, or far too bright); `tintColor`'s alpha is ignored.
+- Not measured: the light appearance (the replica keeps the system glass there), a Dock over a bright wallpaper, the exact refraction (the system's defaults are used; the replica shows a faint horizontal fold about 15 pt below the top edge that the real Dock does not).
+- The eye button no longer counts toward the 0.9125 length cap (it made the tiles shrink: shelf 102 pt instead of 108).
