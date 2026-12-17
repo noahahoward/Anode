@@ -98,6 +98,7 @@ enum DockAX {
     /// again before this returns.
     static func menu(for item: TaskbarItem) -> DockMenuNode? {
         guard let element = element(for: item), let menu = openMenu(on: element) else { return nil }
+        lastTile = (item, element)
         let node = read(menu: menu, title: item.title)
         closeMenu(on: element)
         return node
@@ -108,7 +109,7 @@ enum DockAX {
     /// is pressed.
     @discardableResult
     static func choose(path: [Int], in item: TaskbarItem) -> Bool {
-        guard !path.isEmpty, let element = element(for: item), let menu = openMenu(on: element) else { return false }
+        guard !path.isEmpty, let element = tile(for: item), let menu = openMenu(on: element) else { return false }
         var current = menu
         for (depth, position) in path.enumerated() {
             let entries = children(of: current)
@@ -127,13 +128,22 @@ enum DockAX {
 
     // ── The real menu ───────────────────────────────────────────────────────
 
+    /// The tile whose menu was read last. A pick follows the read by moments, so the tile is not searched for again: it is
+    /// used when it still is the same item (checked like any other lookup), which saves scanning the whole Dock.
+    private static var lastTile: (item: TaskbarItem, element: AXUIElement)?
+
+    private static func tile(for item: TaskbarItem) -> AXUIElement? {
+        if let last = lastTile, last.item == item, matches(last.element, item) { return last.element }
+        return element(for: item)
+    }
+
     /// Ask the item for its menu and wait for it: it is in the item's children only about 100 to 120 ms later (measured).
     private static func openMenu(on element: AXUIElement) -> AXUIElement? {
         guard AXUIElementPerformAction(element, showMenu) == .success else { return nil }
         let deadline = Date().addingTimeInterval(0.6)
         while Date() < deadline {
             if let menu = children(of: element).first(where: { string($0, kAXRoleAttribute) == kAXMenuRole }) { return menu }
-            Thread.sleep(forTimeInterval: 0.03)
+            Thread.sleep(forTimeInterval: 0.002)   // the Dock takes about 50 ms; look often so none of it is wasted
         }
         return nil
     }
@@ -143,7 +153,11 @@ enum DockAX {
         for _ in 0..<3 {
             guard let menu = children(of: element).first(where: { string($0, kAXRoleAttribute) == kAXMenuRole }) else { return }
             AXUIElementPerformAction(menu, cancel)
-            Thread.sleep(forTimeInterval: 0.05)
+            // Wait only until it has gone (a few milliseconds), not a fixed 50.
+            let gone = Date().addingTimeInterval(0.1)
+            while Date() < gone, children(of: element).contains(where: { string($0, kAXRoleAttribute) == kAXMenuRole }) {
+                Thread.sleep(forTimeInterval: 0.003)
+            }
         }
     }
 
