@@ -112,4 +112,23 @@ public enum TaskbarReorder {
         store.restartDock()
         return true
     }
+
+    /// `pinned` without the app at `app`. Unchanged when it is not pinned.
+    public static func pinned(_ pinned: [[String: Any]], removing app: URL) -> [[String: Any]] {
+        let target = normalized(app.path)
+        return pinned.filter { path(of: $0) != target }
+    }
+
+    /// Take an app off the Dock's pinned list: back the list up, write it without the app, and restart the Dock. False when
+    /// the app was not pinned (a recent or running-only app, or a folder), so nothing was changed.
+    @discardableResult
+    public static func unpin(app: URL, in store: DockPinnedStore) -> Bool {
+        guard let current = store.pinnedApps() else { return false }
+        let next = pinned(current, removing: app)
+        guard next.count != current.count else { return false }
+        store.backUp(current)
+        store.savePinnedApps(next)
+        store.restartDock()
+        return true
+    }
 }

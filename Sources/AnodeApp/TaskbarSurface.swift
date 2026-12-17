@@ -276,12 +276,19 @@ final class TaskbarLiveSurface: TaskbarSurface {
         let node = DockAX.menu(for: item) ?? DockMenuNode(title: item.title)
         let extras = TaskbarMenuBuilder.extras(for: item, hiddenIDs: Set(settings.taskbarHiddenApps))
         let menu = TaskbarMenuBuilder.menu(from: node, extra: extras,
-                                           pick: { path in
+                                           pick: { [weak self] path in
                                                DispatchQueue.main.async {
+                                                   guard let self else { return }
                                                    // The standard entries are done here; only an app's own entries need the real menu
                                                    // opened again (it shows on screen for a moment).
-                                                   if let action = DockDirectAction.resolve(menu: node, path: path),
-                                                      DockDirect.perform(action, for: item) { return }
+                                                   if let action = DockDirectAction.resolve(menu: node, path: path) {
+                                                       switch action {
+                                                       case .pin where self.setPinned(true, item): return
+                                                       case .unpin where self.setPinned(false, item): return
+                                                       case .pin, .unpin: break
+                                                       default: if DockDirect.perform(action, for: item) { return }
+                                                       }
+                                                   }
                                                    DockAX.choose(path: path, in: item)
                                                }
                                            },
@@ -295,9 +302,32 @@ final class TaskbarLiveSurface: TaskbarSurface {
     /// An app tile was dragged off the shelf and let go: the Dock removes it with its puff of smoke, by its own menu entry (a
     /// running app keeps its tile until it quits; the Finder and the Trash have no such entry, so nothing happens to them).
     private func dragOut(_ item: TaskbarItem, at point: NSPoint) {
+        // An app on the pinned list comes off it directly, with no real menu opened; anything else (a folder) goes the old way.
+        if item.kind == .app, item.url != nil, setPinned(false, item) {
+            NSAnimationEffect.poof.show(centeredAt: point, size: .zero)
+            return
+        }
         guard let node = DockAX.menu(for: item), let path = node.removalPath() else { return }
         NSAnimationEffect.poof.show(centeredAt: point, size: .zero)
         DispatchQueue.main.async { DockAX.choose(path: path, in: item) }
+    }
+
+    /// Put an app on the Dock's pinned list or take it off, as "Keep in Dock" and "Remove from Dock" do, and show it at once.
+    /// A pinned app that is not running loses its tile; a running one keeps it (it stays on the Dock until it quits). False
+    /// when nothing changed (not an app, or not pinned / already pinned), so the real menu can be used instead.
+    private func setPinned(_ pinned: Bool, _ item: TaskbarItem) -> Bool {
+        guard item.kind == .app, let url = item.url else { return false }
+        let store = LiveDockPinned()
+        let done = pinned ? TaskbarReorder.pin(app: url, label: item.title, before: nil, in: store)
+                          : TaskbarReorder.unpin(app: url, in: store)
+        guard done else { return false }
+        if !pinned && !item.isRunning, let at = items.firstIndex(where: { $0.url == item.url && $0.title == item.title }) {
+            items.remove(at: at)
+            render()
+        }
+        holdUntil = Date().addingTimeInterval(Self.restartHold)
+        watchForReturn()
+        return true
     }
 
     /// App bundles dropped on the shelf: pinned before the tile they were dropped at (the end when none).

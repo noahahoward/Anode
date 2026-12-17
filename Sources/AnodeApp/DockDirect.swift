@@ -22,10 +22,34 @@ enum DockDirect {
                 other.hide()
             }
             return true
+        case .raiseWindow(let title):
+            guard let app, let window = windows(of: app).first(where: { $0.title == title }) else { return false }
+            // As choosing it in the real menu does: bring the app forward, un-minimise the window, put it on top.
+            AXUIElementSetAttributeValue(window.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            app.activate()
+            AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+            AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            return true
+        case .pin, .unpin:
+            return false   // changes the Dock's pinned list; the bar does it, since it also redraws (see TaskbarSurface)
         case .showInFinder:
             guard let url = item.url else { return false }
             NSWorkspace.shared.activateFileViewerSelecting([url])
             return true
+        }
+    }
+
+    /// The app's windows by title, through accessibility.
+    private static func windows(of app: NSRunningApplication) -> [(title: String, element: AXUIElement)] {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &raw) == .success,
+              let list = raw as? [AXUIElement] else { return [] }
+        return list.compactMap { element in
+            var title: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &title) == .success,
+                  let name = title as? String else { return nil }
+            return (name, element)
         }
     }
 }

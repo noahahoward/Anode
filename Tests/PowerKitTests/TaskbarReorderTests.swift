@@ -90,6 +90,19 @@ final class TaskbarReorderTests: XCTestCase {
         let out = TaskbarReorder.reordered(names, urls: urls, moving: URL(fileURLWithPath: c), before: URL(fileURLWithPath: a))
         XCTAssertEqual(out, ["C", "A", "B", "gap"])
     }
+
+    func testUnpinningWritesTheListWithoutTheAppAndRestartsTheDock() {
+        let store = FakeStore([entry(a), entry(b), entry(c)])
+        XCTAssertTrue(TaskbarReorder.unpin(app: URL(fileURLWithPath: b), in: store))
+        XCTAssertEqual((store.saved ?? []).map(TaskbarReorder.path(of:)), [a, c])
+        XCTAssertEqual(store.events, ["backup", "save", "restart"])
+    }
+
+    func testUnpinningAnAppThatIsNotPinnedChangesNothing() {
+        let store = FakeStore([entry(a), entry(b)])
+        XCTAssertFalse(TaskbarReorder.unpin(app: URL(fileURLWithPath: d), in: store))
+        XCTAssertTrue(store.events.isEmpty)
+    }
 }
 
 final class TaskbarPinTests: XCTestCase {

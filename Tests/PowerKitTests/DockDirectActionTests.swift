@@ -30,7 +30,6 @@ final class DockDirectActionTests: XCTestCase {
     }
 
     func testAnAppsOwnEntriesStillGoThroughTheRealMenu() {
-        XCTAssertNil(DockDirectAction.resolve(menu: menu(), path: [0]))      // a window title
         XCTAssertNil(DockDirectAction.resolve(menu: menu(), path: [2]))      // the app's own New Window
         XCTAssertNil(DockDirectAction.resolve(menu: menu(), path: [3, 1]))   // Open at Login
         XCTAssertNil(DockDirectAction.resolve(menu: menu(), path: [4]))      // Show All Windows
@@ -51,5 +50,19 @@ final class DockDirectActionTests: XCTestCase {
         XCTAssertNil(DockDirectAction.resolve(menu: m, path: [7]))
         XCTAssertNil(DockDirectAction.resolve(menu: m, path: [40]))
         XCTAssertNil(DockDirectAction.resolve(menu: m, path: []))
+    }
+
+    func testKeepAndRemoveFromDockChangeThePinnedList() {
+        var m = menu()
+        XCTAssertEqual(DockDirectAction.resolve(menu: m, path: [3, 0]), .pin)      // not ticked: keeping it pins it
+        m.children[3].children[0].isChecked = true
+        XCTAssertEqual(DockDirectAction.resolve(menu: m, path: [3, 0]), .unpin)    // ticked: choosing it un-pins
+        m.children[3].children[0] = DockMenuNode(title: "Remove from Dock")
+        XCTAssertEqual(DockDirectAction.resolve(menu: m, path: [3, 0]), .unpin)
+    }
+
+    func testAWindowAboveTheFirstSeparatorIsRaisedDirectlyButNothingBelowIt() {
+        XCTAssertEqual(DockDirectAction.resolve(menu: menu(), path: [0]), .raiseWindow(title: "Portainer"))
+        XCTAssertNil(DockDirectAction.resolve(menu: menu(), path: [4]))   // Show All Windows is below the separator
     }
 }
