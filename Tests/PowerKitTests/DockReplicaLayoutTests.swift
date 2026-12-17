@@ -77,3 +77,26 @@ final class DockReplicaLayoutTests: XCTestCase {
         XCTAssertEqual(DockReplicaMetrics.cornerReach(thickness: 108), 28)
     }
 }
+
+final class DockDividerDragTests: XCTestCase {
+    func testAClickThatDoesNotMoveChangesNothing() {
+        var drag = DockDividerDrag(distance: 40, tile: 88)
+        XCTAssertNil(drag.tile(atDistance: 40))
+        XCTAssertNil(drag.tile(atDistance: 42))
+    }
+
+    func testTheShelfFollowsTheMovementNotThePointersHeight() {
+        // The press is mid-shelf of an 88 tile; the first move must not jump the size to the pointer's distance.
+        var drag = DockDividerDrag(distance: 60, tile: 88)
+        let t = drag.tile(atDistance: 64)
+        XCTAssertNotNil(t)
+        XCTAssertEqual(Double(t!), 92, accuracy: 3)
+    }
+
+    func testDraggingTowardTheEdgeShrinksAndOnceMovedStaysLive() {
+        var drag = DockDividerDrag(distance: 100, tile: 88)
+        XCTAssertNotNil(drag.tile(atDistance: 90))
+        XCTAssertEqual(Double(drag.tile(atDistance: 100)!), 88, accuracy: 1)   // back where it began, past the slop once
+        XCTAssertLessThan(drag.tile(atDistance: 60)!, 88)
+    }
+}

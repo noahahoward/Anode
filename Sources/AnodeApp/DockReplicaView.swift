@@ -31,6 +31,7 @@ final class DockReplicaView: NSView, NSDraggingSource {
     var onDragOut: (TaskbarItem, NSPoint) -> Void = { _, _ in }
     var onDragOutside: (TaskbarItem?, NSPoint) -> Void = { _, _ in }
     var onPin: ([URL], TaskbarItem?) -> Void = { _, _ in }
+    var onDividerBegin: (NSPoint) -> Void = { _ in }
     var onDividerDrag: (NSPoint, Bool) -> Void = { _, _ in }
     private var draggingDivider = false
     var onPointerLeft: () -> Void = {}
@@ -41,7 +42,7 @@ final class DockReplicaView: NSView, NSDraggingSource {
     private var dropTarget: DockReplicaTarget?
     private var draggedItem: TaskbarItem?
     /// A drag from this shelf is under way (the shelf stays up while it is).
-    var isDragging: Bool { draggedItem != nil }
+    var isDragging: Bool { draggedItem != nil || draggingDivider }
     private var insertion: (before: TaskbarItem?, x: CGFloat)?
     private var pressStart: NSPoint?
     private var tracking: NSTrackingArea?
@@ -109,7 +110,11 @@ final class DockReplicaView: NSView, NSDraggingSource {
         }
         if let insertion {
             NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: CGRect(x: insertion.x - 1, y: 6, width: 2, height: bounds.height - 12), xRadius: 1, yRadius: 1).fill()
+            // Across the shelf: a vertical line between tiles of a bottom Dock, a horizontal one between tiles of a side Dock.
+            let line = orientation == .bottom
+                ? CGRect(x: insertion.x - 1, y: 6, width: 2, height: bounds.height - 12)
+                : CGRect(x: 6, y: insertion.x - 1, width: bounds.width - 12, height: 2)
+            NSBezierPath(roundedRect: line, xRadius: 1, yRadius: 1).fill()
         }
     }
 
@@ -269,6 +274,7 @@ final class DockReplicaView: NSView, NSDraggingSource {
         if divider(at: convert(event.locationInWindow, from: nil)) != nil {
             if event.modifierFlags.contains(.control) { onDividerMenu(NSEvent.mouseLocation); return }
             draggingDivider = true
+            onDividerBegin(NSEvent.mouseLocation)
             onLabel(nil, .zero)
             return
         }
@@ -337,9 +343,11 @@ final class DockReplicaView: NSView, NSDraggingSource {
         case .item(let item) where item.kind == .app:
             let list = apps()
             guard let index = list.firstIndex(of: item) else { break }
-            let left = point.x < hit.rect.midX
+            // Tiles run left to right on a bottom Dock and top to bottom (larger y first) on a side Dock.
+            let left = orientation == .bottom ? point.x < hit.rect.midX : point.y > hit.rect.midY
             let before = left ? item : (index + 1 < list.count ? list[index + 1] : nil)
-            insertion = (before, left ? hit.rect.minX : hit.rect.maxX)
+            let edge: CGFloat = orientation == .bottom ? (left ? hit.rect.minX : hit.rect.maxX) : (left ? hit.rect.maxY : hit.rect.minY)
+            insertion = (before, edge)
             needsDisplay = true
             return setDropTarget(nil, operation)
         default: break
@@ -351,6 +359,11 @@ final class DockReplicaView: NSView, NSDraggingSource {
 
     private func dropOperation(_ sender: NSDraggingInfo) -> NSDragOperation {
         if sender.draggingSource as AnyObject? === self, draggedItem != nil { return appDropOperation(sender) }
+        // Anything dropped on the Trash goes in it, an app bundle included (it is not pinned there).
+        if case .item(let over)? = slot(at: convert(sender.draggingLocation, from: nil))?.target, over.kind == .trash {
+            insertion = nil
+            return setDropTarget(.item(over), .move)
+        }
         // App bundles dragged in from outside are pinned: the tiles part to show where, as for a tile of the shelf's own.
         if droppedAppBundles(sender) != nil { return appDropOperation(sender, operation: .copy) }
         guard case .item(let item)? = slot(at: convert(sender.draggingLocation, from: nil))?.target else { return setDropTarget(nil) }

@@ -9,11 +9,12 @@ final class TaskbarDockStateTests: XCTestCase {
         let log: Log
         var autohide: Bool?, autohideDelay: Double?
         var restarts = 0
+        var ignoresWrites = false   // a managed profile that holds the Dock's settings
         init(log: Log, autohide: Bool? = false, autohideDelay: Double? = nil) {
             self.log = log; self.autohide = autohide; self.autohideDelay = autohideDelay
         }
         func apply(autohide: Bool?, autohideDelay: Double?) {
-            self.autohide = autohide; self.autohideDelay = autohideDelay
+            if !ignoresWrites { self.autohide = autohide; self.autohideDelay = autohideDelay }
             log.lines.append("apply")
         }
         func restartDock() { restarts += 1; log.lines.append("restart") }
@@ -194,5 +195,23 @@ final class TaskbarDockStateTests: XCTestCase {
         XCTAssertFalse(state.reconcile())
         XCTAssertEqual(s.restarts, 0)
         XCTAssertTrue(log.lines.isEmpty)
+    }
+
+    /// A write that never sticks (the Dock's settings are managed) must not restart the Dock every few seconds for good.
+    func testReconcileGivesUpWhenItsWriteDoesNotStick() {
+        let (state, s, _, _) = make { FakeSettings(log: $0, autohide: true) }
+        state.enable()
+        s.ignoresWrites = true
+        s.autohide = false
+        var acted = 0
+        for _ in 0..<20 where state.reconcile() { acted += 1 }
+        XCTAssertLessThanOrEqual(acted, 3)
+        XCTAssertLessThanOrEqual(s.restarts, 4)
+        // Once the values hold again, the person's next change is handled as usual.
+        s.ignoresWrites = false
+        s.apply(autohide: true, autohideDelay: TaskbarDockState.hiddenDelay)
+        XCTAssertFalse(state.reconcile())
+        s.autohide = false
+        XCTAssertTrue(state.reconcile())
     }
 }

@@ -12,6 +12,7 @@ final class DockReplicaStack {
     var onChange: () -> Void = {}
 
     private var panel: NSPanel?
+    private var justClosed: (folder: URL, at: Date)?
     private var monitors: [Any] = []
     private let tokenWindowLevel = NSWindow.Level(rawValue: 101)
 
@@ -40,14 +41,18 @@ final class DockReplicaStack {
 
     // ── Opening and closing ─────────────────────────────────────────────────
 
-    func toggle(folder: URL, tile: NSRect, shelf: NSRect, screen: NSScreen, settings: DockStackSettings,
+    func toggle(folder: URL, tile: NSRect, tileSize: CGFloat, shelf: NSRect, orientation: DockOrientation, screen: NSScreen, settings: DockStackSettings,
                 menu: (NSMenu) -> Void) {
         if openFolder == folder { return close() }
+        // The press that began this click already closed the stack (the shelf is another window): the release must not open it again.
+        if let closed = justClosed, closed.folder == folder, Date().timeIntervalSince(closed.at) < 1 { justClosed = nil; return }
+        justClosed = nil
         close()
         let entries = Self.contents(of: folder, arrangement: settings.arrangement)
         switch settings.style(itemCount: entries.count) {
-        case .fan: showFan(folder, entries, tile: tile, shelf: shelf, screen: screen)
-        case .grid: showGrid(folder, entries, tile: tile, shelf: shelf, screen: screen)
+        // A side Dock has no room to fan upward from its tiles: its stack opens as a grid beside the shelf.
+        case .fan where orientation == .bottom: showFan(folder, entries, tile: tile, tileSize: tileSize, shelf: shelf, screen: screen)
+        case .fan, .grid: showGrid(folder, entries, tile: tile, shelf: shelf, orientation: orientation, screen: screen)
         case .list:
             openFolder = folder
             onChange()
@@ -82,7 +87,10 @@ final class DockReplicaStack {
         if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in self?.close() }) { monitors.append(g) }
         // A click on the Dock's own tiles belongs to the Dock (another folder, an app): the stack steps aside first.
         if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in
-            if let self, let panel = self.panel, e.window !== panel { self.close() }
+            if let self, let panel = self.panel, e.window !== panel {
+                if let open = self.openFolder, e.window != nil { self.justClosed = (open, Date()) }
+                self.close()
+            }
             return e
         }) { monitors.append(l) }
     }
@@ -103,8 +111,7 @@ final class DockReplicaStack {
 
     // ── Fan ─────────────────────────────────────────────────────────────────
 
-    private func showFan(_ folder: URL, _ entries: [Entry], tile: NSRect, shelf: NSRect, screen: NSScreen) {
-        let tileSize = shelf.height - 20
+    private func showFan(_ folder: URL, _ entries: [Entry], tile: NSRect, tileSize: CGFloat, shelf: NSRect, screen: NSScreen) {
         let room = DockStackFan.room(tile: tileSize, shelfTop: shelf.maxY, screenTop: screen.frame.maxY,
                                      menuBar: screen.frame.maxY - screen.visibleFrame.maxY)
         let contents = DockStackFan.contents(count: entries.count, room: room)
@@ -138,12 +145,23 @@ final class DockReplicaStack {
 
     // ── Grid ────────────────────────────────────────────────────────────────
 
-    private func showGrid(_ folder: URL, _ entries: [Entry], tile: NSRect, shelf: NSRect, screen: NSScreen) {
-        let free = screen.frame.maxY - (screen.frame.maxY - screen.visibleFrame.maxY) - shelf.maxY
-        let m = DockStackGrid.metrics(count: entries.count, availableHeight: free)
-        let x = DockStackGrid.originX(tileCenterX: tile.midX, width: m.size.width, screen: screen.frame)
-        // Its bottom edge sits 4 pt inside the shelf's top, as measured.
-        let frame = NSRect(x: x, y: shelf.maxY - 4, width: m.size.width, height: m.size.height)
+    private func showGrid(_ folder: URL, _ entries: [Entry], tile: NSRect, shelf: NSRect, orientation: DockOrientation,
+                          screen: NSScreen) {
+        let menuBarTop = screen.frame.maxY - (screen.frame.maxY - screen.visibleFrame.maxY)
+        let frame: NSRect
+        let m: DockStackGrid.Metrics
+        if orientation == .bottom {
+            m = DockStackGrid.metrics(count: entries.count, availableHeight: menuBarTop - shelf.maxY)
+            let x = DockStackGrid.originX(tileCenterX: tile.midX, width: m.size.width, screen: screen.frame)
+            // Its bottom edge sits 4 pt inside the shelf's top, as measured.
+            frame = NSRect(x: x, y: shelf.maxY - 4, width: m.size.width, height: m.size.height)
+        } else {
+            // Beside a side Dock, level with the tile, kept inside the screen below the menu bar (not measured on the real Dock).
+            m = DockStackGrid.metrics(count: entries.count, availableHeight: menuBarTop - screen.frame.minY)
+            let x = orientation == .left ? shelf.maxX - 4 : shelf.minX + 4 - m.size.width
+            let y = min(max(tile.midY - m.size.height / 2, screen.frame.minY + 8), max(screen.frame.minY + 8, menuBarTop - m.size.height))
+            frame = NSRect(x: x, y: y, width: m.size.width, height: m.size.height)
+        }
         let view = DockStackGridView(frame: NSRect(origin: .zero, size: frame.size))
         view.title = folder.lastPathComponent
         view.metrics = m

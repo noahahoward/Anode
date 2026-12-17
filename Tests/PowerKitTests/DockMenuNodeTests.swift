@@ -31,4 +31,16 @@ final class DockMenuNodeTests: XCTestCase {
     func testASubmenuHasChildren() {
         XCTAssertEqual(tree.children[0].children.map(\.title), ["Keep in Dock", "Show in Finder"])
     }
+
+    func testRemovalIsRemoveFromDockOrTheTickedKeepInDockAndNeverAnUntickedOne() {
+        let remove = DockMenuNode(title: "app", children: [DockMenuNode(title: "Options", children: [
+            DockMenuNode(title: "Remove from Dock")])])
+        XCTAssertEqual(remove.removalPath(), [0, 0])
+        let running = DockMenuNode(title: "app", children: [DockMenuNode(title: "Options", children: [
+            DockMenuNode(title: "Keep in Dock", isChecked: true)])])
+        XCTAssertEqual(running.removalPath(), [0, 0])
+        let unpinned = DockMenuNode(title: "app", children: [DockMenuNode(title: "Options", children: [
+            DockMenuNode(title: "Keep in Dock", isChecked: false)])])
+        XCTAssertNil(unpinned.removalPath(), "choosing an unticked Keep in Dock would pin the app")
+    }
 }

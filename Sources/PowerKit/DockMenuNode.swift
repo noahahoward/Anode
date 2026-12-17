@@ -7,10 +7,13 @@ public struct DockMenuNode: Equatable {
     public var title: String
     public var isEnabled: Bool
     public var children: [DockMenuNode]
+    /// Ticked in the real menu ("Keep in Dock" is ticked on a pinned app that is running).
+    public var isChecked: Bool
 
-    public init(title: String, isEnabled: Bool = true, children: [DockMenuNode] = []) {
+    public init(title: String, isEnabled: Bool = true, children: [DockMenuNode] = [], isChecked: Bool = false) {
         self.title = title
         self.isEnabled = isEnabled
+        self.isChecked = isChecked
         self.children = children
     }
 
@@ -29,6 +32,17 @@ public struct DockMenuNode: Equatable {
         for (index, child) in children.enumerated() {
             if child.title == title, child.isEnabled, child.children.isEmpty { return [index] }
             if let inner = child.path(titled: title) { return [index] + inner }
+        }
+        return nil
+    }
+
+    /// The entry that takes the tile off the Dock: "Remove from Dock", or, on a running pinned app, the ticked "Keep in Dock"
+    /// (choosing it un-ticks it). An unticked "Keep in Dock" would pin the app instead, so it is never chosen.
+    public func removalPath() -> [Int]? {
+        if let p = path(titled: "Remove from Dock") { return p }
+        for (index, child) in children.enumerated() {
+            if child.title == "Keep in Dock", child.isEnabled, child.isChecked, child.children.isEmpty { return [index] }
+            if let inner = child.removalPath() { return [index] + inner }
         }
         return nil
     }

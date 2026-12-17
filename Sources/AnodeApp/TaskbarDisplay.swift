@@ -39,6 +39,9 @@ protocol TaskbarDisplay: AnyObject {
     var holdsShown: () -> Bool { get set }
     /// How thick the display's strip is along its screen edge when it is a Dock (nil for the bar).
     var shelfThickness: CGFloat? { get }
+    /// The shelf itself and its tile size, when it is a Dock (the window may be bigger: tiles raised by magnification).
+    var shelfFrame: NSRect? { get }
+    var tileSize: CGFloat? { get }
     func iconFrameOnScreen(of item: TaskbarItem) -> NSRect?
     func iconImage(of item: TaskbarItem) -> NSImage?
 
@@ -56,4 +59,6 @@ protocol TaskbarDisplay: AnyObject {
 extension TaskbarDisplay {
     func configure(preferences: DockPreferences) {}
     var shelfThickness: CGFloat? { nil }
+    var shelfFrame: NSRect? { nil }
+    var tileSize: CGFloat? { nil }
 }

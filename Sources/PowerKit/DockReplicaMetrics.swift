@@ -53,3 +53,25 @@ public enum DockReplicaMetrics {
     /// A hair over the exact value: the Dock rounds down, so 88 must not become 87.
     public static func sizeFraction(tile: CGFloat) -> Double { min(1, Double((min(128, max(16, tile)) - 16) / 112) + 1e-6) }
 }
+
+/// A drag on the divider, relative to where it began: the shelf grows or shrinks by how far the pointer has moved away from or
+/// toward the screen's edge, never jumping to the pointer's own height. A click that does not move changes nothing.
+public struct DockDividerDrag {
+    public static let slop: CGFloat = 3
+    private let startDistance: CGFloat
+    private let startThickness: CGFloat
+    private var moved = false
+
+    /// - Parameters: `distance`, the pointer's distance from the screen's Dock edge when the press began; `tile`, the tile size then.
+    public init(distance: CGFloat, tile: CGFloat) {
+        startDistance = distance
+        startThickness = DockReplicaMetrics.shelfThickness(tile: tile)
+    }
+
+    /// The tile size for the pointer now, or nil while it has not moved past the slop (a click).
+    public mutating func tile(atDistance distance: CGFloat) -> Int? {
+        if abs(distance - startDistance) > Self.slop { moved = true }
+        guard moved else { return nil }
+        return Int(DockReplicaMetrics.tile(forThickness: startThickness + distance - startDistance))
+    }
+}

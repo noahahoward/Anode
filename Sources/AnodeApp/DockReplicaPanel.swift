@@ -36,6 +36,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     init() {
         container.addSubview(effect)
         container.addSubview(view)
+        view.onDividerBegin = { [weak self] point in self?.dividerBegan(at: point) }
         view.onDividerDrag = { [weak self] point, final in self?.dividerDragged(to: point, final: final) }
         view.onDragOutside = { [weak self] item, point in
             guard let self else { return }
@@ -85,6 +86,8 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     var isVisible: Bool { panel?.isVisible == true }
     var frame: NSRect? { panel?.frame }
+    var shelfFrame: NSRect? { layout?.shelf }
+    var tileSize: CGFloat? { layout?.tile }
     var shelfThickness: CGFloat? { layout.map { DockReplicaMetrics.shelfThickness(tile: $0.tile) } }
 
     // The surface talks to the view through these.
@@ -129,6 +132,16 @@ final class DockReplicaPanel: TaskbarDisplay {
         let frame = slidFrame(bounds)
         if panel.frame != frame { panel.setFrame(frame, display: false) }
         if fraction < 1 { label.hide() }
+        applyVisibility()
+    }
+
+    /// Fully slid away, the panel sits just past its screen's edge, which another display may be showing: it is made invisible
+    /// and click-through there until it slides back in.
+    private func applyVisibility() {
+        guard let panel else { return }
+        let gone = slide <= 0
+        panel.alphaValue = gone ? 0 : 1
+        panel.ignoresMouseEvents = gone
     }
 
     /// `rect` (the shelf and what rises from it) `slide` of the way in from the screen's edge it lives on.
@@ -178,10 +191,15 @@ final class DockReplicaPanel: TaskbarDisplay {
         layout = nil
     }
 
-    /// Opened from the shelf's top edge under the pointer's column, so AppKit puts the menu above the tiles.
+    /// Opened from the shelf's inner edge, level with the pointer along it: above a bottom Dock's tiles, beside a side Dock's.
     func popUp(_ menu: NSMenu, at screenPoint: NSPoint) {
         guard let window = panel else { return }
-        let anchor = NSPoint(x: screenPoint.x, y: window.frame.maxY)
+        let anchor: NSPoint
+        switch preferences.orientation {
+        case .bottom: anchor = NSPoint(x: screenPoint.x, y: window.frame.maxY)
+        case .left: anchor = NSPoint(x: window.frame.maxX, y: screenPoint.y)
+        case .right: anchor = NSPoint(x: window.frame.minX - menu.size.width, y: screenPoint.y)
+        }
         let inWindow = window.convertFromScreen(NSRect(origin: anchor, size: .zero)).origin
         menu.popUp(positioning: nil, at: view.convert(inWindow, from: nil), in: view)
     }
@@ -221,21 +239,34 @@ final class DockReplicaPanel: TaskbarDisplay {
                             iconRect: $0.iconRect.offsetBy(dx: -bounds.minX, dy: -bounds.minY))
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
+        applyVisibility()
     }
 
     // ── Resizing with the divider ───────────────────────────────────────────
 
-    /// The shelf follows the pointer: its thickness is the pointer's distance from the screen's edge (less the gap).
-    private func dividerDragged(to mouse: NSPoint, final: Bool) {
-        guard let screen = screen else { return }
-        let gap = DockReplicaMetrics.edgeGap
-        let thickness: CGFloat
+    private var dividerDrag: DockDividerDrag?
+
+    /// The pointer's distance from the screen edge the Dock lives on.
+    private func edgeDistance(_ mouse: NSPoint, _ screen: NSScreen) -> CGFloat {
         switch preferences.orientation {
-        case .bottom: thickness = mouse.y - screen.frame.minY - gap
-        case .left: thickness = mouse.x - screen.frame.minX - gap
-        case .right: thickness = screen.frame.maxX - gap - mouse.x
+        case .bottom: return mouse.y - screen.frame.minY
+        case .left: return mouse.x - screen.frame.minX
+        case .right: return screen.frame.maxX - mouse.x
         }
-        let tile = Int(DockReplicaMetrics.tile(forThickness: thickness))
+    }
+
+    private func dividerBegan(at mouse: NSPoint) {
+        guard let screen = screen else { return }
+        dividerDrag = DockDividerDrag(distance: edgeDistance(mouse, screen), tile: CGFloat(tileOverride ?? preferences.tileSize))
+    }
+
+    /// The shelf follows the pointer's movement from where the press began; a press that never moved changes nothing.
+    private func dividerDragged(to mouse: NSPoint, final: Bool) {
+        defer { if final { dividerDrag = nil } }
+        guard let screen = screen, var drag = dividerDrag else { return }
+        let next = drag.tile(atDistance: edgeDistance(mouse, screen))
+        dividerDrag = drag
+        guard let tile = next else { return }
         if tile != (tileOverride ?? preferences.tileSize) {
             tileOverride = tile
             place()

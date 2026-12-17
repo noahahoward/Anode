@@ -154,6 +154,14 @@ final class TaskbarWindowKeeper {
         if Date().timeIntervalSince(attemptsSince) > 3 { attempts = 0; attemptsSince = Date() }
         attempts += 1
         guard attempts <= 3 else { return }
+        // A Dock on the left (or the top) moves the window's origin as well: moved first, so it is not left under the shelf
+        // with only its far edge cut off.
+        if fitted.origin != origin {
+            var newOrigin = fitted.origin
+            if let position = AXValueCreate(.cgPoint, &newOrigin) {
+                AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position)
+            }
+        }
         var newSize = fitted.size
         guard let value = AXValueCreate(.cgSize, &newSize) else { return }
         AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)

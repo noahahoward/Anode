@@ -153,7 +153,9 @@ enum DockAX {
             let enabled = (value(entry, kAXEnabledAttribute) as? Bool) ?? true
             if name.isEmpty { return DockMenuNode(title: "", isEnabled: false) }
             let sub = children(of: entry).first { string($0, kAXRoleAttribute) == kAXMenuRole }
-            return DockMenuNode(title: name, isEnabled: enabled, children: sub.map { read(menu: $0, title: name).children } ?? [])
+            let mark = string(entry, "AXMenuItemMarkChar") ?? ""
+            return DockMenuNode(title: name, isEnabled: enabled, children: sub.map { read(menu: $0, title: name).children } ?? [],
+                                isChecked: !mark.isEmpty)
         }
         return DockMenuNode(title: title, isEnabled: true, children: entries)
     }

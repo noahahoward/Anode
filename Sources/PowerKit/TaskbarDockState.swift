@@ -76,7 +76,12 @@ public final class TaskbarDockState {
     /// for the taskbar. Anode's own values (auto-hide on, the long delay) are not a change. Returns true when it did something.
     @discardableResult
     public func reconcile() -> Bool {
-        guard var record = records.load(), !valuesApplied() else { return false }
+        guard var record = records.load() else { return false }
+        if valuesApplied() { stuckReconciles = 0; return false }
+        // A write that keeps not sticking (the Dock's settings are managed by a profile) is given up on, not retried and the
+        // Dock restarted every few seconds for good.
+        guard stuckReconciles < Self.maxStuckReconciles else { return false }
+        stuckReconciles += 1
         if settings.autohide != true { record.autohide = settings.autohide }
         if settings.autohideDelay != Self.hiddenDelay { record.autohideDelay = settings.autohideDelay }
         records.save(record)
@@ -84,6 +89,9 @@ public final class TaskbarDockState {
         settings.restartDock()
         return true
     }
+
+    private var stuckReconciles = 0
+    private static let maxStuckReconciles = 3
 
     /// The person chose Turn Hiding On or Off in the replica's menu: that is their Dock's setting, so it goes in the record (the
     /// real Dock stays hidden for Anode either way).

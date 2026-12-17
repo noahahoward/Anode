@@ -144,7 +144,8 @@ final class TaskbarLiveSurface: TaskbarSurface {
     }
 
     private func syncKeeper() {
-        keeper.shrinksWindows = settings.taskbarKeepWindowsAbove
+        // The Dock look always keeps windows clear (its checkbox is greyed out): the real Dock does, when it is not hiding.
+        keeper.shrinksWindows = settings.taskbarKeepWindowsAbove || settings.taskbarStyle == .dock
         keeper.onFullScreenChange = { [weak self] value in
             guard let self, self.frontFullScreen != value else { return }
             self.frontFullScreen = value
@@ -167,12 +168,14 @@ final class TaskbarLiveSurface: TaskbarSurface {
 
     /// A folder tile on the Dock replica: its stack opens the way the real Dock's does. False when there is nowhere to put it.
     private func openStack(_ url: URL, _ item: TaskbarItem) -> Bool {
-        guard let tile = panel.iconFrameOnScreen(of: item), let shelf = panel.frame, let screen = NSScreen.screens.first else { return false }
+        guard let tile = panel.iconFrameOnScreen(of: item), let shelf = panel.shelfFrame ?? panel.frame, let tileSize = panel.tileSize,
+              let screen = NSScreen.screens.first else { return false }
         let settings = DockStackSettings.read(others: LiveDockPinned().pinnedOthers(), folder: url)
         stack.onChange = { [weak self] in self?.panel.openStackURL = self?.stack.openFolder }
         previews()?.hideFromBar()
-        stack.toggle(folder: url, tile: tile, shelf: shelf, screen: screen, settings: settings) { [weak self] menu in
-            self?.panel.popUp(menu, at: NSPoint(x: tile.midX, y: shelf.maxY))
+        stack.toggle(folder: url, tile: tile, tileSize: tileSize, shelf: shelf, orientation: preferences().orientation, screen: screen,
+                     settings: settings) { [weak self] menu in
+            self?.panel.popUp(menu, at: NSPoint(x: tile.midX, y: tile.midY))
         }
         return true
     }
@@ -237,6 +240,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
         view.holdsShown = { [weak self] in
             guard let self else { return false }
             return self.menuSession.isOpen || self.hiddenList.isOpen || self.previews()?.isShowingPreview == true
+                || self.stack.openFolder != nil
         }
         view.onDividerMenu = { [weak self] point in self?.showDividerMenu(at: point) }
         view.onResize = { [weak self] tile, final in self?.resized(tile: tile, final: final) }
@@ -283,7 +287,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
     /// An app tile was dragged off the shelf and let go: the Dock removes it with its puff of smoke, by its own menu entry (a
     /// running app keeps its tile until it quits; the Finder and the Trash have no such entry, so nothing happens to them).
     private func dragOut(_ item: TaskbarItem, at point: NSPoint) {
-        guard let node = DockAX.menu(for: item), let path = node.path(titled: "Remove from Dock") else { return }
+        guard let node = DockAX.menu(for: item), let path = node.removalPath() else { return }
         NSAnimationEffect.poof.show(centeredAt: point, size: .zero)
         DispatchQueue.main.async { DockAX.choose(path: path, in: item) }
     }
