@@ -123,7 +123,16 @@ final class DockReplicaPanel: TaskbarDisplay {
         r.edge = { [weak self] in self?.preferences.orientation ?? .bottom }
         r.held = { [weak self] in self?.holdsShown() == true || self?.view.isDragging == true }
         r.onFraction = { [weak self] f in self?.slideTo(CGFloat(f)) }
+        r.hop = { [weak self] target in self?.hop(to: target) }
         return r
+    }
+
+    /// The Dock goes to the display whose Dock edge the pointer reached.
+    private func hop(to target: NSScreen) {
+        guard target.frame != screen?.frame else { return }
+        label.hide()
+        screen = target
+        place()
     }
 
     /// Move the panel along the slide without laying anything out again.
@@ -167,7 +176,8 @@ final class DockReplicaPanel: TaskbarDisplay {
     func refresh(height: CGFloat, hidden: Bool) {
         wasHidden = hidden
         if hidden { return hide() }
-        guard let candidate = NSScreen.screens.first else { return hide() }
+        // Stays on the display the pointer last took it to, while that display is there.
+        guard let candidate = NSScreen.screens.first(where: { $0.frame == screen?.frame }) ?? NSScreen.screens.first else { return hide() }
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         if ScreenState.showsFullScreenWindow(candidate, primaryHeight: candidate.frame.height, windowInfo: info) { return hide() }

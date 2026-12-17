@@ -11,6 +11,8 @@ final class DockReplicaReveal {
     var held: () -> Bool = { false }
     /// Which screen edge the shelf lives on: the pointer touching that edge reveals it.
     var edge: () -> DockOrientation = { .bottom }
+    /// The pointer reached the Dock's edge of another display: the Dock moves there (as the real Dock does).
+    var hop: (NSScreen) -> Void = { _ in }
     /// 0 hidden … 1 shown.
     var onFraction: (Double) -> Void = { _ in }
     private var monitors: [Any] = []
@@ -27,13 +29,15 @@ final class DockReplicaReveal {
     /// The person's own setting changed (or is read again): follow it.
     func configure(autohide: Bool, delay: TimeInterval) {
         plan.configure(autohide: autohide, delay: delay, now: Date())
-        if plan.autohide { startListening() } else { stopListening() }
+        // With a second display the pointer is watched even when the Dock stays up, to follow it from display to display.
+        if plan.autohide || NSScreen.screens.count > 1 { startListening() } else { stopListening() }
         step()
     }
 
     func stop() {
         stopListening()
         slideTimer?.invalidate(); slideTimer = nil
+        hopTimer?.invalidate(); hopTimer = nil
     }
 
     private func startListening() {
@@ -49,18 +53,42 @@ final class DockReplicaReveal {
         checkTimer?.invalidate(); checkTimer = nil
     }
 
+    private func touchesEdge(_ mouse: NSPoint, _ screen: CGRect) -> Bool {
+        switch edge() {
+        case .bottom: return mouse.y <= screen.minY + 1.5 && mouse.x >= screen.minX && mouse.x <= screen.maxX
+        case .left: return mouse.x <= screen.minX + 1.5 && mouse.y >= screen.minY && mouse.y <= screen.maxY
+        case .right: return mouse.x >= screen.maxX - 1.5 && mouse.y >= screen.minY && mouse.y <= screen.maxY
+        }
+    }
+
+    /// How long the pointer rests against another display's Dock edge before an always-showing Dock moves there.
+    private static let hopDwell: TimeInterval = 0.6
+    private var hopSince: Date?
+    private var hopTimer: Timer?
+
+    /// Move the Dock to the display whose Dock edge the pointer touches. An auto-hiding Dock goes at once (it is hidden and comes
+    /// up there after its delay); one that stays up waits for the pointer to rest on the edge.
+    private func followPointer(_ mouse: NSPoint, now: Date) {
+        guard let current = screenFrame(), !touchesEdge(mouse, current),
+              let target = NSScreen.screens.first(where: { $0.frame != current && touchesEdge(mouse, $0.frame) }) else {
+            hopSince = nil
+            return
+        }
+        if plan.autohide { hopSince = nil; return hop(target) }
+        let since = hopSince ?? now
+        hopSince = since
+        if now.timeIntervalSince(since) >= Self.hopDwell { hopSince = nil; return hop(target) }
+        hopTimer?.invalidate()
+        hopTimer = Timer.scheduledTimer(withTimeInterval: Self.hopDwell, repeats: false) { [weak self] _ in self?.step() }
+    }
+
     /// Look at the pointer now.
     func step() {
         let now = Date()
         let mouse = NSEvent.mouseLocation
+        followPointer(mouse, now: now)
         var atEdge = false, onShelf = false
-        if let screen = screenFrame() {
-            switch edge() {
-            case .bottom: atEdge = mouse.y <= screen.minY + 1.5 && mouse.x >= screen.minX && mouse.x <= screen.maxX
-            case .left: atEdge = mouse.x <= screen.minX + 1.5 && mouse.y >= screen.minY && mouse.y <= screen.maxY
-            case .right: atEdge = mouse.x >= screen.maxX - 1.5 && mouse.y >= screen.minY && mouse.y <= screen.maxY
-            }
-        }
+        if let screen = screenFrame() { atEdge = touchesEdge(mouse, screen) }
         if let shelf = shownFrame(), let screen = screenFrame() {
             onShelf = DockReplicaRevealPlan.dockArea(shelf: shelf, screen: screen, edge: edge()).contains(mouse)
         }
