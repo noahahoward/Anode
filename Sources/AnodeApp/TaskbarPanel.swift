@@ -15,7 +15,8 @@ final class TaskbarPanel {
 
     /// Put the bar along the bottom of the main screen, or take it away while a full-screen window covers that screen. Safe
     /// to call as often as something changes; it only moves a window that has to move.
-    func refresh(height: CGFloat) {
+    func refresh(height: CGFloat, hidden: Bool = false) {
+        if hidden { return hide() }
         guard let candidate = NSScreen.screens.first else { return hide() }
         let primaryHeight = candidate.frame.height
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)

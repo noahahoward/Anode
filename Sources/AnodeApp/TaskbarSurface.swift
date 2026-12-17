@@ -10,6 +10,9 @@ final class TaskbarLiveSurface: TaskbarSurface {
     private let bounce = TaskbarBounce()
     private lazy var keeper = TaskbarWindowKeeper(barHeight: { [weak self] in self?.barHeight ?? 0 },
                                                   isBarShowing: { [weak self] in self?.panel.isVisible == true })
+    /// The front app's window is full screen on the main screen (a browser's full-screen video has no Space of its own, so the
+    /// window list alone does not show it).
+    private var frontFullScreen = false
     private let actions = TaskbarActions()
     private let reveal = TaskbarReveal(authenticator: LAAuthenticator())
     private let hiddenList = TaskbarHiddenList()
@@ -95,7 +98,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
         }
         items = DockAX.items()
         render()
-        panel.refresh(height: barHeight)
+        panel.refresh(height: barHeight, hidden: frontFullScreen)
         syncKeeper()
         watchForReturn()
     }
@@ -109,7 +112,14 @@ final class TaskbarLiveSurface: TaskbarSurface {
     }
 
     private func syncKeeper() {
-        if settings.taskbarKeepWindowsAbove { keeper.start(); keeper.barChanged() } else { keeper.stop() }
+        keeper.shrinksWindows = settings.taskbarKeepWindowsAbove
+        keeper.onFullScreenChange = { [weak self] value in
+            guard let self, self.frontFullScreen != value else { return }
+            self.frontFullScreen = value
+            self.refresh()
+        }
+        keeper.start()
+        keeper.barChanged()
     }
 
     /// A click on an app: the Dock opens or switches to it, and an app that is not running yet bounces until it has started, as it

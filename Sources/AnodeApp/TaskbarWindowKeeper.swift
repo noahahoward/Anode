@@ -19,6 +19,13 @@ final class TaskbarWindowKeeper {
     private var attempts = 0
     private var attemptsSince = Date.distantPast
     private(set) var isStarted = false
+    /// Whether it shortens windows that end under the bar. Off, it still follows the front window, only to tell when that window
+    /// goes full screen or comes back.
+    var shrinksWindows = true
+    /// Told when the front app's focused window on the main screen goes full screen or stops being. A full-screen window that
+    /// has no Space of its own (a browser's full-screen video) never changes the Space or the front app, so nothing else tells.
+    var onFullScreenChange: ((Bool) -> Void)?
+    private var frontIsFullScreen = false
 
     init(barHeight: @escaping () -> CGFloat, isBarShowing: @escaping () -> Bool) {
         self.barHeight = barHeight
@@ -92,7 +99,14 @@ final class TaskbarWindowKeeper {
         observedWindow = element
     }
 
+    private func setFullScreen(_ value: Bool) {
+        guard value != frontIsFullScreen else { return }
+        frontIsFullScreen = value
+        onFullScreenChange?(value)
+    }
+
     private func detach() {
+        setFullScreen(false)
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
         observer = nil
         observedPID = nil
@@ -118,12 +132,17 @@ final class TaskbarWindowKeeper {
 
     private func fit() {
         if observedWindow == nil { watchFocusedWindow() }
-        guard isBarShowing(), let window = observedWindow, let screen = NSScreen.screens.first else { return }
+        guard let window = observedWindow, let screen = NSScreen.screens.first else { return setFullScreen(false) }
         let v = DockAX.values(window, [kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute, "AXFullScreen"])
-        guard v[0] as? String == kAXStandardWindowSubrole, (v[3] as? Bool) != true,
-              let pv = v[1], let sv = v[2] else { return }
+        guard v[0] as? String == kAXStandardWindowSubrole, let pv = v[1], let sv = v[2] else { return setFullScreen(false) }
         var origin = CGPoint.zero, size = CGSize.zero
-        guard AXValueGetValue(pv as! AXValue, .cgPoint, &origin), AXValueGetValue(sv as! AXValue, .cgSize, &size) else { return }
+        guard AXValueGetValue(pv as! AXValue, .cgPoint, &origin), AXValueGetValue(sv as! AXValue, .cgSize, &size) else {
+            return setFullScreen(false)
+        }
+        // Full screen on the main screen: the bar stands aside, as the Dock does.
+        let fullScreen = (v[3] as? Bool) == true && origin.x >= -1 && origin.x < screen.frame.width
+        setFullScreen(fullScreen)
+        guard shrinksWindows, !fullScreen, isBarShowing() else { return }
         // The window server's coordinates for the main screen start at its top-left corner, which is (0, 0).
         let area = CGRect(x: 0, y: 0, width: screen.frame.width, height: screen.frame.height)
         guard let fitted = TaskbarWindowFit.fitted(CGRect(origin: origin, size: size), screen: area, barHeight: barHeight()) else {
