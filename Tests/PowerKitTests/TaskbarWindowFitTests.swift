@@ -39,4 +39,27 @@ final class TaskbarWindowFitTests: XCTestCase {
         let w = CGRect(x: 0, y: 38, width: 800, height: 1131)
         XCTAssertEqual(TaskbarWindowFit.fitted(w, screen: screen, barHeight: 84)?.maxY, 1085)
     }
+
+    func testALeftStripMovesTheWindowsLeftEdgeAndKeepsItsRight() {
+        let f = TaskbarWindowFit.fitted(CGRect(x: 0, y: 38, width: 900, height: 600), screen: screen, reserved: ScreenInsets(left: 80))
+        XCTAssertEqual(f, CGRect(x: 80, y: 38, width: 820, height: 600))
+    }
+
+    func testARightStripNarrowsTheWindowFromItsRightEdge() {
+        let f = TaskbarWindowFit.fitted(CGRect(x: 1000, y: 38, width: 800, height: 600), screen: screen, reserved: ScreenInsets(right: 80))
+        XCTAssertEqual(f, CGRect(x: 1000, y: 38, width: 720, height: 600))
+    }
+
+    func testNothingReservedMovesNothing() {
+        XCTAssertNil(TaskbarWindowFit.fitted(CGRect(x: 0, y: 38, width: 1800, height: 1131), screen: screen, reserved: .zero))
+    }
+
+    func testAWindowMostlyInsideASideStripIsLeftAlone() {
+        XCTAssertNil(TaskbarWindowFit.fitted(CGRect(x: 0, y: 38, width: 100, height: 600), screen: screen, reserved: ScreenInsets(left: 80)))
+    }
+
+    func testBottomAndSideStripsApplyTogether() {
+        let f = TaskbarWindowFit.fitted(CGRect(x: 0, y: 38, width: 1800, height: 1131), screen: screen, reserved: ScreenInsets(left: 80, bottom: 48))
+        XCTAssertEqual(f, CGRect(x: 80, y: 38, width: 1720, height: 1083))
+    }
 }

@@ -688,6 +688,9 @@ final class DockPreviews {
         }
     }
 
+    /// A preview panel is open (the Dock replica stays shown while one is).
+    var isShowingPreview: Bool { shown != nil }
+
     /// The pointer left the bar's icon: a wait that has not finished is dropped. An open panel is left to its own tracking,
     /// which gives the pointer time to reach it.
     func hideFromBar() {

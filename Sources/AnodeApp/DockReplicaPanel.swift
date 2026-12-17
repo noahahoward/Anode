@@ -1,0 +1,400 @@
+import AppKit
+import PowerKit
+
+/// The Dock replica's window: a borderless panel the size of the shelf, at the Dock's own window level, on every Space, along
+/// the main screen's edge. It stands aside while a full-screen window covers that screen, as the real Dock does.
+final class DockReplicaPanel: TaskbarDisplay {
+    private let view = DockReplicaView(frame: .zero)
+    /// The shelf's material: Liquid Glass where the system has it (the real Dock's own), a blurred vibrancy view before that.
+    private let effect: NSView = DockReplicaPanel.makeShelfMaterial()
+    private let container = NSView()
+    private var panel: NSPanel?
+    private let label = DockLabelPanel()
+    private var ordered: [TaskbarItem] = []
+    private var preferences = DockPreferences()
+    /// The shelf laid out with nothing magnified, and what is on screen now (the same, or the magnified row) with everything it covers.
+    private(set) var layout: DockReplicaLayoutResult?
+    private var shown: DockReplicaLayoutResult?
+    private var shownBounds: CGRect?
+    private var magnification = 0.0
+    private var magnificationTarget = 0.0
+    private var magnificationTimer: Timer?
+    private(set) var screen: NSScreen?
+    private var wasHidden = false
+    var holdsShown: () -> Bool = { false }
+    var openStackURL: URL? { get { view.openStackURL } set { view.openStackURL = newValue } }
+    var onDividerMenu: (NSPoint) -> Void { get { view.onDividerMenu } set { view.onDividerMenu = newValue } }
+    var onResize: (Int, Bool) -> Void = { _, _ in }
+    var onDragOut: (TaskbarItem, NSPoint) -> Void { get { view.onDragOut } set { view.onDragOut = newValue } }
+    var onPin: ([URL], TaskbarItem?) -> Void { get { view.onPin } set { view.onPin = newValue } }
+    /// While the divider is dragged the shelf follows the pointer at this tile size, before the Dock has written it.
+    private var tileOverride: Int?
+    private var reveal: DockReplicaReveal?
+    /// How far the shelf has slid in: 1 shown, 0 gone below the screen's edge.
+    private var slide: CGFloat = 1
+
+    init() {
+        container.addSubview(effect)
+        container.addSubview(view)
+        view.onDividerDrag = { [weak self] point, final in self?.dividerDragged(to: point, final: final) }
+        view.onDragOutside = { [weak self] item, point in
+            guard let self else { return }
+            guard item != nil, let screen = self.screen else { return self.label.hide() }
+            // The Dock's "Remove" label rides above the tile being carried away.
+            let size = self.layout?.tile ?? 64
+            let tile = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
+            self.label.show(text: "Remove", tile: tile, shelfTop: tile.maxY - 8, shelf: tile, orientation: .bottom, screen: screen.frame)
+        }
+        view.onPointerMoved = { [weak self] in self?.pointerMoved() }
+        view.onPointerLeft = { [weak self] in self?.pointerLeft() }
+        view.onLabel = { [weak self] item, rect in
+            guard let self else { return }
+            if let item, let shelf = self.shown?.shelf, let screen = self.screen {
+                // Above the shelf, or above the tile when magnification has raised it past the shelf (the label floats as high
+                // over a tile as over an unmagnified one: 12 pt).
+                let top = self.preferences.orientation == .bottom ? max(shelf.maxY, rect.maxY + 10) : shelf.maxY
+                self.label.show(text: item.title, subtitle: item.isBackground ? "Running in Background" : nil, tile: rect, shelfTop: top,
+                                shelf: shelf, orientation: self.preferences.orientation, screen: screen.frame)
+            } else {
+                self.label.hide()
+            }
+        }
+    }
+
+    private static func makeShelfMaterial() -> NSView {
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            return glass
+        }
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.wantsLayer = true
+        v.layer?.cornerCurve = .continuous
+        v.layer?.borderWidth = 1
+        v.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        return v
+    }
+
+    private static func setCorner(_ view: NSView, radius: CGFloat) {
+        if #available(macOS 26, *), let glass = view as? NSGlassEffectView { glass.cornerRadius = radius; return }
+        view.layer?.cornerRadius = radius
+    }
+
+    var isVisible: Bool { panel?.isVisible == true }
+    var frame: NSRect? { panel?.frame }
+    var shelfThickness: CGFloat? { layout.map { DockReplicaMetrics.shelfThickness(tile: $0.tile) } }
+
+    // The surface talks to the view through these.
+    var onActivate: (TaskbarItem) -> Void { get { view.onActivate } set { view.onActivate = newValue } }
+    var onSecondary: (TaskbarItem, NSPoint) -> Void { get { view.onSecondary } set { view.onSecondary = newValue } }
+    var onSearch: () -> Void = {}   // the Dock has no search button
+    var onEye: (CGRect) -> Void { get { view.onEye } set { view.onEye = newValue } }
+    var onHover: (TaskbarItem?, CGRect) -> Void { get { view.onHover } set { view.onHover = newValue } }
+    var onDrop: ([URL], TaskbarItem?) -> Bool { get { view.onDrop } set { view.onDrop = newValue } }
+    var onReorder: (TaskbarItem, TaskbarItem?) -> Void { get { view.onReorder } set { view.onReorder = newValue } }
+    var onHideDrop: (TaskbarItem) -> Void { get { view.onHideDrop } set { view.onHideDrop = newValue } }
+    var iconProvider: (TaskbarItem) -> NSImage? { get { view.iconProvider } set { view.iconProvider = newValue } }
+    var hiddenIconPaths: Set<String> { get { view.hiddenIconPaths } set { view.hiddenIconPaths = newValue } }
+    var isUnlocked: Bool { get { view.isUnlocked } set { view.isUnlocked = newValue } }
+    var trashIsFull: Bool { get { view.trashIsFull } set { view.trashIsFull = newValue } }
+    func iconFrameOnScreen(of item: TaskbarItem) -> NSRect? { view.iconFrameOnScreen(of: item) }
+    func iconImage(of item: TaskbarItem) -> NSImage? { view.iconImage(of: item) }
+
+    func configure(preferences: DockPreferences) {
+        self.preferences = preferences
+        if tileOverride == preferences.tileSize { tileOverride = nil }
+        let reveal = reveal ?? makeReveal(preferences)
+        self.reveal = reveal
+        reveal.configure(autohide: preferences.autohide, delay: preferences.autohideDelay)
+        slide = CGFloat(reveal.fraction)
+    }
+
+    private func makeReveal(_ p: DockPreferences) -> DockReplicaReveal {
+        let r = DockReplicaReveal(autohide: p.autohide, delay: p.autohideDelay)
+        r.shownFrame = { [weak self] in self?.shownBounds }
+        r.screenFrame = { [weak self] in self?.screen?.frame }
+        r.edge = { [weak self] in self?.preferences.orientation ?? .bottom }
+        r.held = { [weak self] in self?.holdsShown() == true || self?.view.isDragging == true }
+        r.onFraction = { [weak self] f in self?.slideTo(CGFloat(f)) }
+        return r
+    }
+
+    /// Move the panel along the slide without laying anything out again.
+    private func slideTo(_ fraction: CGFloat) {
+        slide = fraction
+        guard let panel, let bounds = shownBounds else { return }
+        let frame = slidFrame(bounds)
+        if panel.frame != frame { panel.setFrame(frame, display: false) }
+        if fraction < 1 { label.hide() }
+    }
+
+    /// `rect` (the shelf and what rises from it) `slide` of the way in from the screen's edge it lives on.
+    private func slidFrame(_ rect: CGRect) -> CGRect {
+        let away = 1 - slide
+        let reach = DockReplicaMetrics.edgeGap
+        switch preferences.orientation {
+        case .bottom: return rect.offsetBy(dx: 0, dy: -away * (rect.height + reach))
+        case .left: return rect.offsetBy(dx: -away * (rect.width + reach), dy: 0)
+        case .right: return rect.offsetBy(dx: away * (rect.width + reach), dy: 0)
+        }
+    }
+
+    func update(zones: TaskbarZones, alignment: TaskbarAlignment, ordered: [TaskbarItem]) {
+        self.ordered = ordered
+        if panel?.isVisible == true, !wasHidden { place() }
+    }
+
+    func refresh(height: CGFloat, hidden: Bool) {
+        wasHidden = hidden
+        if hidden { return hide() }
+        guard let candidate = NSScreen.screens.first else { return hide() }
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        if ScreenState.showsFullScreenWindow(candidate, primaryHeight: candidate.frame.height, windowInfo: info) { return hide() }
+        screen = candidate
+        place()
+    }
+
+    func hide() {
+        reveal?.stop()
+        reveal = nil
+        panel?.orderOut(nil)
+        label.hide()
+        screen = nil
+    }
+
+    func close() {
+        magnificationTimer?.invalidate(); magnificationTimer = nil
+        reveal?.stop()
+        reveal = nil
+        label.hide()
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel = nil
+        screen = nil
+        layout = nil
+    }
+
+    /// Opened from the shelf's top edge under the pointer's column, so AppKit puts the menu above the tiles.
+    func popUp(_ menu: NSMenu, at screenPoint: NSPoint) {
+        guard let window = panel else { return }
+        let anchor = NSPoint(x: screenPoint.x, y: window.frame.maxY)
+        let inWindow = window.convertFromScreen(NSRect(origin: anchor, size: .zero)).origin
+        menu.popUp(positioning: nil, at: view.convert(inWindow, from: nil), in: view)
+    }
+
+    // ── Placing ─────────────────────────────────────────────────────────────
+
+    private func place() {
+        guard let screen else { return }
+        let result = DockReplicaLayout.layout(items: ordered, hasEye: true, tile: CGFloat(tileOverride ?? preferences.tileSize),
+                                              orientation: preferences.orientation, screen: screen.frame,
+                                              menuBarInset: menuBarInset(screen))
+        layout = result
+        if magnification > 0, preferences.magnification { return relayoutMagnified() }
+        render(result, bounds: result.shelf)
+    }
+
+    private func menuBarInset(_ screen: NSScreen) -> CGFloat { screen.frame.maxY - screen.visibleFrame.maxY }
+
+    /// Put `result` on screen: the panel covers `bounds`, the material fills the shelf inside it, and the slots are in the view's own
+    /// coordinates.
+    private func render(_ result: DockReplicaLayoutResult, bounds: CGRect) {
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        shown = result
+        shownBounds = bounds
+        let placed = slidFrame(bounds)
+        if panel.frame != placed { panel.setFrame(placed, display: true) }
+        container.frame = NSRect(origin: .zero, size: bounds.size)
+        view.frame = container.bounds
+        let shelf = result.shelf.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        if effect.frame != shelf { effect.frame = shelf }
+        Self.setCorner(effect, radius: DockReplicaMetrics.cornerReach(thickness: shelf.height) / 1.25)
+        view.tile = result.tile
+        view.orientation = preferences.orientation
+        view.slots = result.slots.map {
+            DockReplicaSlot(target: $0.target, rect: $0.rect.offsetBy(dx: -bounds.minX, dy: -bounds.minY),
+                            iconRect: $0.iconRect.offsetBy(dx: -bounds.minX, dy: -bounds.minY))
+        }
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    // ── Resizing with the divider ───────────────────────────────────────────
+
+    /// The shelf follows the pointer: its thickness is the pointer's distance from the screen's edge (less the gap).
+    private func dividerDragged(to mouse: NSPoint, final: Bool) {
+        guard let screen = screen else { return }
+        let gap = DockReplicaMetrics.edgeGap
+        let thickness: CGFloat
+        switch preferences.orientation {
+        case .bottom: thickness = mouse.y - screen.frame.minY - gap
+        case .left: thickness = mouse.x - screen.frame.minX - gap
+        case .right: thickness = screen.frame.maxX - gap - mouse.x
+        }
+        let tile = Int(DockReplicaMetrics.tile(forThickness: thickness))
+        if tile != (tileOverride ?? preferences.tileSize) {
+            tileOverride = tile
+            place()
+        }
+        onResize(tile, final)
+        if final {
+            // The Dock writes the size itself; until the next read the shelf keeps the size the person chose.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.tileOverride = nil
+                self?.place()
+            }
+        }
+    }
+
+    // ── Magnification ───────────────────────────────────────────────────────
+
+    /// The pointer is over the shelf (or the tiles raised from it): grow the tiles toward it.
+    fileprivate func pointerMoved() {
+        guard preferences.magnification, slide >= 1 else { return }
+        magnificationTarget = 1
+        startMagnificationTimerIfNeeded()
+        relayoutMagnified()
+    }
+
+    fileprivate func pointerLeft() {
+        magnificationTarget = 0
+        startMagnificationTimerIfNeeded()
+    }
+
+    private func startMagnificationTimerIfNeeded() {
+        guard magnificationTimer == nil, magnification != magnificationTarget else { return }
+        magnificationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            let step = (1.0 / 60) / 0.15
+            if self.magnification < self.magnificationTarget { self.magnification = min(self.magnificationTarget, self.magnification + step) }
+            else { self.magnification = max(self.magnificationTarget, self.magnification - step) }
+            if self.magnification == self.magnificationTarget { timer.invalidate(); self.magnificationTimer = nil }
+            self.relayoutMagnified()
+        }
+    }
+
+    private func relayoutMagnified() {
+        guard let base = layout, let screen else { return }
+        guard preferences.magnification, magnification > 0 else { return render(base, bounds: base.shelf) }
+        let mouse = NSEvent.mouseLocation
+        let along = preferences.orientation == .bottom ? mouse.x : mouse.y
+        let m = DockMagnification.apply(to: base, orientation: preferences.orientation, pointerAlong: along,
+                                        large: CGFloat(preferences.largeSize), amount: CGFloat(magnification),
+                                        screen: screen.frame, menuBarInset: menuBarInset(screen))
+        render(m.layout, bounds: m.bounds)
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .dock
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.canHide = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.isReleasedWhenClosed = false
+        panel.contentView = container
+        return panel
+    }
+}
+
+/// The name that appears above a tile under the pointer: a dark capsule with a small arrow pointing down at the tile.
+final class DockLabelPanel {
+    private var panel: NSPanel?
+    private let view = DockLabelView(frame: .zero)
+
+    func show(text: String, subtitle: String? = nil, tile: CGRect, shelfTop: CGFloat, shelf: CGRect, orientation: DockOrientation,
+              screen: CGRect) {
+        guard !text.isEmpty else { return hide() }
+        view.text = text
+        view.subtitle = subtitle
+        let frame: CGRect
+        if orientation == .bottom {
+            let l = DockReplicaItems.label(textWidth: view.textWidth, tile: tile, shelfTop: shelfTop, screen: screen, hasSubtitle: subtitle != nil)
+            frame = CGRect(x: l.capsule.minX, y: l.arrowTip.y, width: l.capsule.width, height: l.capsule.maxY - l.arrowTip.y)
+            view.arrowX = l.arrowTip.x - frame.minX
+            view.hasArrow = true
+        } else {
+            frame = DockReplicaItems.sideLabel(textWidth: view.textWidth, tile: tile, shelf: shelf, orientation: orientation,
+                                               screen: screen, hasSubtitle: subtitle != nil)
+            view.hasArrow = false
+        }
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        view.frame = NSRect(origin: .zero, size: frame.size)
+        view.needsDisplay = true
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    func hide() { panel?.orderOut(nil) }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // Above the shelf and the previews, below menus.
+        panel.level = NSWindow.Level(rawValue: 102)
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.canHide = false
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        return panel
+    }
+}
+
+private final class DockLabelView: NSView {
+    var text = ""
+    var subtitle: String?
+    var arrowX: CGFloat = 0
+    var hasArrow = true
+    private let font = NSFont.systemFont(ofSize: 13)
+    private let subtitleFont = NSFont.systemFont(ofSize: 12)
+
+    override var isOpaque: Bool { false }
+    var textWidth: CGFloat {
+        let name = (text as NSString).size(withAttributes: [.font: font]).width
+        let sub = subtitle.map { ($0 as NSString).size(withAttributes: [.font: subtitleFont]).width } ?? 0
+        return ceil(max(name, sub))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let height = subtitle == nil ? DockReplicaItems.labelHeight : DockReplicaItems.labelHeightWithSubtitle
+        let capsule = NSRect(x: 0, y: hasArrow ? DockReplicaItems.arrowHeight : 0, width: bounds.width, height: height)
+        let radius = min(capsule.height / 2, 14)
+        let path = NSBezierPath(roundedRect: capsule, xRadius: radius, yRadius: radius)
+        let half = DockReplicaItems.arrowWidth / 2
+        let x = min(max(arrowX, half + capsule.height / 2), bounds.width - half - capsule.height / 2)
+        if hasArrow {
+            path.move(to: NSPoint(x: x - half, y: capsule.minY))
+            path.line(to: NSPoint(x: arrowX, y: 0))
+            path.line(to: NSPoint(x: x + half, y: capsule.minY))
+            path.close()
+        }
+        NSColor(white: 0.13, alpha: 0.94).setFill()
+        path.fill()
+        NSColor.white.withAlphaComponent(0.2).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+        let s = NSAttributedString(string: text, attributes: attrs)
+        if let subtitle {
+            // Two lines: the name, and under it, dimmer, what the app is doing.
+            s.draw(at: NSPoint(x: capsule.midX - s.size().width / 2, y: capsule.midY + 1))
+            let sub = NSAttributedString(string: subtitle, attributes: [.font: subtitleFont,
+                                                                         .foregroundColor: NSColor.white.withAlphaComponent(0.6)])
+            sub.draw(at: NSPoint(x: capsule.midX - sub.size().width / 2, y: capsule.midY - sub.size().height - 1))
+        } else {
+            s.draw(at: NSPoint(x: capsule.midX - s.size().width / 2, y: capsule.midY - s.size().height / 2))
+        }
+    }
+}

@@ -8,6 +8,8 @@ protocol TaskbarSurface: AnyObject {
     func stop()
     /// Settings that change what is drawn (alignment, hidden apps) changed.
     func refresh()
+    /// The strip along each edge of the main screen that windows are kept clear of.
+    var reservedInsets: ScreenInsets { get }
 }
 
 /// The taskbar's lifecycle: hide the Dock and show the bar while the setting is on, put the Dock back when it goes off or
@@ -19,10 +21,12 @@ final class TaskbarRuntime {
 
     /// The height of the strip the bar covers along the main screen's bottom edge while it is on, else 0: the real Dock is
     /// hidden then, so nothing else reserves it and Anode's own window placement does.
-    static var reservedBottomHeight: CGFloat {
-        guard let runtime = current, runtime.isRunning else { return 0 }
-        return TaskbarGeometry.barHeight(size: runtime.settings.taskbarSize)
+    static var reservedInsets: ScreenInsets {
+        guard let runtime = current, runtime.isRunning else { return .zero }
+        return runtime.surface.reservedInsets
     }
+
+    static var reservedBottomHeight: CGFloat { reservedInsets.bottom }
 
     private let settings: Settings
     private let state: TaskbarDockState
@@ -31,6 +35,7 @@ final class TaskbarRuntime {
     private let watchdog: TaskbarWatchdogging?
     private var tokens: [AnyObject] = []
     private var retryTimer: Timer?
+    private var autohideTimer: Timer?
     private(set) var isRunning = false
 
     init(settings: Settings, state: TaskbarDockState, surface: TaskbarSurface,
@@ -61,6 +66,7 @@ final class TaskbarRuntime {
         state.recover(settingIsOn: settings.taskbarEnabled)
         tokens = [settings.observe(Settings.Key.taskbarEnabled) { [weak self] in self?.apply() },
                   settings.observe(Settings.Key.taskbarAppsAlignment) { [weak self] in self?.surface.refresh() },
+                  settings.observe(Settings.Key.taskbarStyle) { [weak self] in self?.surface.refresh() },
                   settings.observe(Settings.Key.taskbarSize) { [weak self] in self?.surface.refresh() },
                   settings.observe(Settings.Key.taskbarKeepWindowsAbove) { [weak self] in self?.surface.refresh() },
                   settings.observe(Settings.Key.taskbarHiddenApps) { [weak self] in self?.surface.refresh() }]
@@ -82,7 +88,9 @@ final class TaskbarRuntime {
             watchdog?.start()
             surface.start()
             isRunning = true
+            watchPersonsDockChoice()
         } else {
+            autohideTimer?.invalidate(); autohideTimer = nil
             surface.stop()
             isRunning = false
             if state.isApplied { state.disable() }
@@ -90,7 +98,16 @@ final class TaskbarRuntime {
         }
     }
 
+    /// Nothing tells Anode when the person turns the Dock's auto-hide on or off, so it looks every few seconds while the taskbar
+    /// is on (two preference reads) and keeps the real Dock hidden with the person's new choice in the record.
+    private func watchPersonsDockChoice() {
+        autohideTimer?.invalidate()
+        autohideTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.state.reconcile() }
+        autohideTimer?.tolerance = 1.5
+    }
+
     func shutdown() {
+        autohideTimer?.invalidate(); autohideTimer = nil
         retryTimer?.invalidate()
         retryTimer = nil
         surface.stop()

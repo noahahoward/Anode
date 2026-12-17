@@ -91,3 +91,41 @@ final class TaskbarReorderTests: XCTestCase {
         XCTAssertEqual(out, ["C", "A", "B", "gap"])
     }
 }
+
+final class TaskbarPinTests: XCTestCase {
+    private func entry(_ path: String) -> [String: Any] { TaskbarReorder.entry(for: URL(fileURLWithPath: path), label: "x", isFolder: false) }
+
+    func testAnAppIsAddedBeforeTheOneNamedOrAtTheEnd() {
+        let list = [entry("/Applications/A.app"), entry("/Applications/B.app")]
+        let before = TaskbarReorder.pinned(list, adding: URL(fileURLWithPath: "/Applications/C.app"), label: "C", before: URL(fileURLWithPath: "/Applications/B.app"))
+        XCTAssertEqual(before.compactMap { TaskbarReorder.path(of: $0) }, ["/Applications/A.app", "/Applications/C.app", "/Applications/B.app"])
+        let end = TaskbarReorder.pinned(list, adding: URL(fileURLWithPath: "/Applications/C.app"), label: "C", before: nil)
+        XCTAssertEqual(end.compactMap { TaskbarReorder.path(of: $0) }.last, "/Applications/C.app")
+    }
+
+    func testAnAppAlreadyPinnedIsNotAddedTwice() {
+        let list = [entry("/Applications/A.app")]
+        XCTAssertEqual(TaskbarReorder.pinned(list, adding: URL(fileURLWithPath: "/Applications/A.app"), label: "A", before: nil).count, 1)
+    }
+
+    func testTheEntryIsTheOneTheDockWritesForAnApp() {
+        let e = TaskbarReorder.entry(for: URL(fileURLWithPath: "/Applications/A.app"), label: "A", isFolder: false)
+        XCTAssertEqual(e["tile-type"] as? String, "file-tile")
+        let tile = e["tile-data"] as? [String: Any]
+        XCTAssertEqual(tile?["file-label"] as? String, "A")
+        XCTAssertEqual((tile?["file-data"] as? [String: Any])?["_CFURLString"] as? String, "file:///Applications/A.app/")
+        XCTAssertEqual(tile?["file-type"] as? Int, 41)
+        let folder = TaskbarReorder.entry(for: URL(fileURLWithPath: "/tmp/F"), label: "F", isFolder: true)
+        XCTAssertEqual(folder["tile-type"] as? String, "directory-tile")
+    }
+
+    func testTheRemoveEntryIsFoundInsideTheOptionsSubmenu() {
+        let node = DockMenuNode(title: "", children: [
+            DockMenuNode(title: "Options", children: [DockMenuNode(title: "Keep in Dock"), DockMenuNode(title: "Remove from Dock"), DockMenuNode(title: "Open at Login")]),
+            DockMenuNode(title: "Quit"),
+        ])
+        XCTAssertEqual(node.path(titled: "Remove from Dock"), [0, 1])
+        XCTAssertNil(node.path(titled: "Nothing"))
+        XCTAssertNil(DockMenuNode(title: "", children: [DockMenuNode(title: "Remove from Dock", isEnabled: false)]).path(titled: "Remove from Dock"))
+    }
+}

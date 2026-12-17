@@ -23,4 +23,13 @@ public struct DockMenuNode: Equatable {
         guard children.indices.contains(first) else { return nil }
         return children[first].node(at: Array(path.dropFirst()))
     }
+
+    /// The path to the first enabled entry called `title`, searching down through the submenus; nil when there is none.
+    public func path(titled title: String) -> [Int]? {
+        for (index, child) in children.enumerated() {
+            if child.title == title, child.isEnabled, child.children.isEmpty { return [index] }
+            if let inner = child.path(titled: title) { return [index] + inner }
+        }
+        return nil
+    }
 }

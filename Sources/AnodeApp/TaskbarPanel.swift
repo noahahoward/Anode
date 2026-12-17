@@ -3,19 +3,51 @@ import PowerKit
 
 /// The bar's window: borderless, never takes focus, on every Space, along the bottom of the main screen. It is hidden while a
 /// full-screen window covers that screen.
-final class TaskbarPanel {
+final class TaskbarPanel: TaskbarDisplay {
     let view = TaskbarView(frame: .zero)
     private var panel: NSPanel?
     private var ears: [NSPanel] = []
     private let earViews = [TaskbarEarView(side: .left), TaskbarEarView(side: .right)]
     private(set) var screen: NSScreen?
+    var holdsShown: () -> Bool = { false }   // the bar never hides itself
+    var onDividerMenu: (NSPoint) -> Void = { _ in }   // the bar has no divider
+    var openStackURL: URL?   // the bar leaves stacks to the real Dock
+    var onResize: (Int, Bool) -> Void = { _, _ in }
+    var onDragOut: (TaskbarItem, NSPoint) -> Void = { _, _ in }   // the bar hides an app by dragging it onto the eye
+    var onPin: ([URL], TaskbarItem?) -> Void = { _, _ in }
 
     var isVisible: Bool { panel?.isVisible == true }
     var frame: NSRect? { panel?.frame }
 
+    // The surface talks to the view through these.
+    var onActivate: (TaskbarItem) -> Void { get { view.onActivate } set { view.onActivate = newValue } }
+    var onSecondary: (TaskbarItem, NSPoint) -> Void { get { view.onSecondary } set { view.onSecondary = newValue } }
+    var onSearch: () -> Void { get { view.onSearch } set { view.onSearch = newValue } }
+    var onEye: (CGRect) -> Void { get { view.onEye } set { view.onEye = newValue } }
+    var onHover: (TaskbarItem?, CGRect) -> Void { get { view.onHover } set { view.onHover = newValue } }
+    var onDrop: ([URL], TaskbarItem?) -> Bool { get { view.onDrop } set { view.onDrop = newValue } }
+    var onReorder: (TaskbarItem, TaskbarItem?) -> Void { get { view.onReorder } set { view.onReorder = newValue } }
+    var onHideDrop: (TaskbarItem) -> Void { get { view.onHideDrop } set { view.onHideDrop = newValue } }
+    var iconProvider: (TaskbarItem) -> NSImage? { get { view.iconProvider } set { view.iconProvider = newValue } }
+    var hiddenIconPaths: Set<String> { get { view.hiddenIconPaths } set { view.hiddenIconPaths = newValue } }
+    var isUnlocked: Bool { get { view.isUnlocked } set { view.isUnlocked = newValue } }
+    var trashIsFull: Bool { get { view.trashIsFull } set { view.trashIsFull = newValue } }
+    func iconFrameOnScreen(of item: TaskbarItem) -> NSRect? { view.iconFrameOnScreen(of: item) }
+    func iconImage(of item: TaskbarItem) -> NSImage? { view.iconImage(of: item) }
+
+    /// Opened from the bar's top edge, under the pointer's column: the bar is at the bottom of the screen, so AppKit puts the
+    /// menu above that point, clear of the icons (a menu opened at the pointer covered half the bar, and its submenu was
+    /// pushed up away from the entry that opened it).
+    func popUp(_ menu: NSMenu, at screenPoint: NSPoint) {
+        guard let window = view.window else { return }
+        let anchor = NSPoint(x: screenPoint.x, y: window.frame.maxY)
+        let inWindow = window.convertFromScreen(NSRect(origin: anchor, size: .zero)).origin
+        menu.popUp(positioning: nil, at: view.convert(inWindow, from: nil), in: view)
+    }
+
     /// Put the bar along the bottom of the main screen, or take it away while a full-screen window covers that screen. Safe
     /// to call as often as something changes; it only moves a window that has to move.
-    func refresh(height: CGFloat, hidden: Bool = false) {
+    func refresh(height: CGFloat, hidden: Bool) {
         if hidden { return hide() }
         guard let candidate = NSScreen.screens.first else { return hide() }
         let primaryHeight = candidate.frame.height
@@ -40,7 +72,7 @@ final class TaskbarPanel {
         screen = nil
     }
 
-    func update(zones: TaskbarZones, alignment: TaskbarAlignment) {
+    func update(zones: TaskbarZones, alignment: TaskbarAlignment, ordered: [TaskbarItem]) {
         view.zones = zones
         view.alignment = alignment
     }

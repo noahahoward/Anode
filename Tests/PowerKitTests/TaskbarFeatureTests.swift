@@ -22,6 +22,7 @@ final class TaskbarFeatureTests: XCTestCase {
 
     private final class FakeSurface: TaskbarSurface {
         var starts = 0, stops = 0, refreshes = 0
+        var reservedInsets: ScreenInsets { ScreenInsets(bottom: 48) }
         func start() { starts += 1 }
         func stop() { stops += 1 }
         func refresh() { refreshes += 1 }
@@ -94,7 +95,7 @@ final class TaskbarFeatureTests: XCTestCase {
         defer { TaskbarRuntime.current = nil }
         XCTAssertEqual(TaskbarRuntime.reservedBottomHeight, 0, "not running yet")
         r.runtime.launch()
-        XCTAssertEqual(TaskbarRuntime.reservedBottomHeight, TaskbarGeometry.barHeight(size: r.settings.taskbarSize))
+        XCTAssertEqual(TaskbarRuntime.reservedBottomHeight, 48)
         r.settings.taskbarEnabled = false
         XCTAssertEqual(TaskbarRuntime.reservedBottomHeight, 0)
     }
@@ -276,5 +277,20 @@ final class TaskbarFeatureTests: XCTestCase {
 
     func testTheSectionIsInTheBetaWindow() throws {
         XCTAssertTrue(try throwawayBetaWindow(owner: "TaskbarFeature").features.contains { $0 is TaskbarFeature })
+    }
+
+    func testPickingTheDockLookStoresItAndDisablesTheBarOnlyControls() throws {
+        let s = try throwawaySettings(owner: "TaskbarFeature")
+        let f = TaskbarFeature(settings: s, accessibilityAllowed: { true })
+        _ = f.makeView()
+        s.taskbarEnabled = true
+        XCTAssertEqual(f.stylePopup.indexOfSelectedItem, 0)
+        XCTAssertTrue(f.sizeSlider.isEnabled)
+        f.stylePopup.selectItem(at: 1)
+        _ = f.stylePopup.target?.perform(f.stylePopup.action)
+        XCTAssertEqual(s.taskbarStyle, .dock)
+        XCTAssertFalse(f.sizeSlider.isEnabled)
+        XCTAssertFalse(f.alignmentPopup.isEnabled)
+        XCTAssertFalse(f.keepAboveCheckbox.isEnabled)
     }
 }

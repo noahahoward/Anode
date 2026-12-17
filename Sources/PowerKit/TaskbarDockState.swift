@@ -58,18 +58,45 @@ public final class TaskbarDockState {
     /// Hide the Dock. The first record stands: with one already there (the last run was cut off, or this is the next launch
     /// after an update) only what is missing is done again, with no second record.
     public func enable() {
-        if records.load() == nil {
-            records.save(TaskbarDockRecord(autohide: settings.autohide, autohideDelay: settings.autohideDelay))
+        if var record = records.load() {
+            // Anode's own long delay is never the person's: a record that holds it (the Dock was already hidden when it was
+            // taken) would leave the person's Dock with that delay for good.
+            if record.autohideDelay == Self.hiddenDelay { record.autohideDelay = nil; records.save(record) }
+        } else {
+            let delay = settings.autohideDelay == Self.hiddenDelay ? nil : settings.autohideDelay
+            records.save(TaskbarDockRecord(autohide: settings.autohide, autohideDelay: delay))
         }
         guard !valuesApplied() else { return }
         settings.apply(autohide: true, autohideDelay: Self.hiddenDelay)
         settings.restartDock()
     }
 
+    /// The person changed the Dock's auto-hide or its delay while the taskbar was on (Command-Option-D, System Settings, a
+    /// `defaults` command): what they set is their new choice, so the record is updated to it, and the Dock is hidden again
+    /// for the taskbar. Anode's own values (auto-hide on, the long delay) are not a change. Returns true when it did something.
+    @discardableResult
+    public func reconcile() -> Bool {
+        guard var record = records.load(), !valuesApplied() else { return false }
+        if settings.autohide != true { record.autohide = settings.autohide }
+        if settings.autohideDelay != Self.hiddenDelay { record.autohideDelay = settings.autohideDelay }
+        records.save(record)
+        settings.apply(autohide: true, autohideDelay: Self.hiddenDelay)
+        settings.restartDock()
+        return true
+    }
+
+    /// The person chose Turn Hiding On or Off in the replica's menu: that is their Dock's setting, so it goes in the record (the
+    /// real Dock stays hidden for Anode either way).
+    public func setPersonsAutohide(_ value: Bool) {
+        guard var record = records.load() else { return }
+        record.autohide = value
+        records.save(record)
+    }
+
     /// Put every value back (a key that was not set stays not set), restart the Dock once, then forget the record.
     public func disable() {
         guard let record = records.load() else { return }
-        settings.apply(autohide: record.autohide, autohideDelay: record.autohideDelay)
+        settings.apply(autohide: record.autohide, autohideDelay: record.autohideDelay == Self.hiddenDelay ? nil : record.autohideDelay)
         settings.restartDock()
         records.save(nil)
     }

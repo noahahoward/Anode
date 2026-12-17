@@ -27,27 +27,31 @@ public struct TaskbarItem: Equatable {
     public var url: URL?
     public var bundleID: String?
     public var isRunning: Bool
+    /// macOS 27: the app was quit but keeps running in the background. The Dock lists it as running, there is no app open, and
+    /// hovering its tile says "Running in Background".
+    public var isBackground: Bool
     public var badge: String?
 
     public init(index: Int, kind: TaskbarItemKind, title: String = "", url: URL? = nil, bundleID: String? = nil,
-                isRunning: Bool = false, badge: String? = nil) {
+                isRunning: Bool = false, isBackground: Bool = false, badge: String? = nil) {
         self.index = index
         self.kind = kind
         self.title = title
         self.url = url
         self.bundleID = bundleID
         self.isRunning = isRunning
+        self.isBackground = isBackground
         self.badge = badge
     }
 
     /// An item from whatever the Dock gave: every part may be missing, and nothing is ever a reason not to draw the rest.
     public static func parse(index: Int, subrole: String?, title: String?, url: URL?, bundleID: String?,
-                             isRunning: Bool?, badge: String?) -> TaskbarItem {
+                             isRunning: Bool?, isBackground: Bool = false, badge: String?) -> TaskbarItem {
         let kind = TaskbarItemKind.kind(forSubrole: subrole)
         // A Handoff tile's status label is the other device's identifier, not a count: never a badge.
         let clean = kind == .handoff ? nil : badge.flatMap { $0.isEmpty ? nil : $0 }
         return TaskbarItem(index: index, kind: kind, title: title ?? "", url: url,
-                           bundleID: bundleID, isRunning: isRunning ?? false, badge: clean)
+                           bundleID: bundleID, isRunning: isRunning ?? false, isBackground: isBackground, badge: clean)
     }
 }
 

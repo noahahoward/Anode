@@ -1,0 +1,73 @@
+import Foundation
+
+/// When the replica shelf slides into view and away, for a person whose Dock auto-hides. Pure: the pointer and the clock go in,
+/// the shelf's position (0 hidden … 1 shown) comes out. Measured on the real Dock (docs/dock-replica-metrics.md): it slides about
+/// 0.23 s, easing out, both ways; it starts to show a moment after the pointer reaches the screen's edge (plus the person's own
+/// `autohide-delay`), and starts to hide at once when the pointer leaves.
+public struct DockReplicaRevealPlan {
+    public static let slideDuration: TimeInterval = 0.23
+    /// The wait before it starts moving with no delay set (about 0.15 s measured, event latency included).
+    public static let baseLatency: TimeInterval = 0.1
+
+    public private(set) var autohide: Bool
+    public private(set) var delay: TimeInterval
+    /// Whether it is heading for shown (true) or hidden (false).
+    public private(set) var isShown: Bool
+    private var from: Double
+    private var start: Date
+    private var edgeSince: Date?
+
+    public init(autohide: Bool, delay: TimeInterval, now: Date) {
+        self.autohide = autohide
+        self.delay = max(0, delay)
+        isShown = !autohide
+        from = autohide ? 0 : 1
+        start = now
+    }
+
+    /// The person turned auto-hide on or off, or changed its delay.
+    public mutating func configure(autohide: Bool, delay: TimeInterval, now: Date) {
+        self.delay = max(0, delay)
+        guard autohide != self.autohide else { return }
+        self.autohide = autohide
+        if !autohide { move(to: true, now: now) }
+    }
+
+    /// Feed the pointer: at the screen's edge, on the shelf (where it is now), and whether something holds the shelf up (a menu,
+    /// a preview, a drag).
+    public mutating func update(pointerAtEdge: Bool, pointerOnShelf: Bool, held: Bool, now: Date) {
+        guard autohide else { return move(to: true, now: now) }
+        if isShown {
+            if !(pointerAtEdge || pointerOnShelf || held) { move(to: false, now: now) }
+        } else if pointerAtEdge {
+            let since = edgeSince ?? now
+            edgeSince = since
+            if now.timeIntervalSince(since) >= delay + Self.baseLatency { move(to: true, now: now) }
+        } else {
+            edgeSince = nil
+        }
+    }
+
+    /// When to look again with the pointer where it is, if a reveal is pending.
+    public func nextCheck() -> Date? {
+        guard autohide, !isShown, let edgeSince else { return nil }
+        return edgeSince.addingTimeInterval(delay + Self.baseLatency)
+    }
+
+    public func fraction(now: Date) -> Double {
+        let target: Double = isShown ? 1 : 0
+        let t = min(1, max(0, now.timeIntervalSince(start) / Self.slideDuration))
+        let eased = 1 - (1 - t) * (1 - t)   // ease-out
+        return from + (target - from) * eased
+    }
+
+    public func isSliding(now: Date) -> Bool { now.timeIntervalSince(start) < Self.slideDuration }
+
+    private mutating func move(to shown: Bool, now: Date) {
+        guard shown != isShown else { return }
+        from = fraction(now: now)
+        start = now
+        isShown = shown
+        edgeSince = nil
+    }
+}

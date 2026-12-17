@@ -15,6 +15,8 @@ final class TaskbarFeature: BetaFeature {
 
     // Internal, so the tests can drive them as a click would.
     let enableCheckbox = NSButton(checkboxWithTitle: "Show the taskbar", target: nil, action: nil)
+    let styleCaption = NSTextField(labelWithString: "Look")
+    let stylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let alignmentCaption = NSTextField(labelWithString: "Apps sit")
     let alignmentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let sizeCaption = NSTextField(labelWithString: "Bar size")
@@ -42,6 +44,9 @@ final class TaskbarFeature: BetaFeature {
         enableCheckbox.action = #selector(toggled)
         keepAboveCheckbox.target = self
         keepAboveCheckbox.action = #selector(keepAboveToggled)
+        stylePopup.addItems(withTitles: ["Bar", "Dock"])
+        stylePopup.target = self
+        stylePopup.action = #selector(styleChanged)
         alignmentPopup.addItems(withTitles: ["Left", "Center"])
         alignmentPopup.target = self
         alignmentPopup.action = #selector(alignmentChanged)
@@ -58,15 +63,18 @@ final class TaskbarFeature: BetaFeature {
         hiddenStack.orientation = .vertical
         hiddenStack.alignment = .leading
         hiddenStack.spacing = 4
+        let styleRow = NSStackView(views: [styleCaption, stylePopup])
+        styleRow.spacing = 8
         let alignmentRow = NSStackView(views: [alignmentCaption, alignmentPopup])
         alignmentRow.spacing = 8
         let sizeRow = NSStackView(views: [sizeCaption, sizeSlider, sizeValue])
         sizeRow.spacing = 8
-        let column = NSStackView(views: [enableCheckbox, alignmentRow, sizeRow, keepAboveCheckbox, hiddenCaption, hiddenStack, note, accessStatus, accessButton])
+        let column = NSStackView(views: [enableCheckbox, styleRow, alignmentRow, sizeRow, keepAboveCheckbox, hiddenCaption, hiddenStack, note, accessStatus, accessButton])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 8
         tokens = [settings.observe(Settings.Key.taskbarEnabled) { [weak self] in self?.refresh() },
+                  settings.observe(Settings.Key.taskbarStyle) { [weak self] in self?.refresh() },
                   settings.observe(Settings.Key.taskbarAppsAlignment) { [weak self] in self?.refresh() },
                   settings.observe(Settings.Key.taskbarSize) { [weak self] in self?.refresh() },
                   settings.observe(Settings.Key.taskbarKeepWindowsAbove) { [weak self] in self?.refresh() },
@@ -79,6 +87,10 @@ final class TaskbarFeature: BetaFeature {
         let on = enableCheckbox.state == .on
         if on && !accessibility() { AccessibilityAccess.request() }
         settings.taskbarEnabled = on
+    }
+
+    @objc private func styleChanged() {
+        settings.taskbarStyle = stylePopup.indexOfSelectedItem == 1 ? .dock : .bar
     }
 
     @objc private func alignmentChanged() {
@@ -103,13 +115,17 @@ final class TaskbarFeature: BetaFeature {
     func refresh() {
         let on = settings.taskbarEnabled
         enableCheckbox.state = on ? .on : .off
+        stylePopup.selectItem(at: settings.taskbarStyle == .dock ? 1 : 0)
+        stylePopup.isEnabled = on
+        // The Dock look takes its size, position and behaviour from the person's own Dock settings: only the bar has these.
+        let isBar = settings.taskbarStyle == .bar
         alignmentPopup.selectItem(at: settings.taskbarAppsAlignment == .center ? 1 : 0)
-        alignmentPopup.isEnabled = on
+        alignmentPopup.isEnabled = on && isBar
         sizeSlider.integerValue = settings.taskbarSize
-        sizeSlider.isEnabled = on
+        sizeSlider.isEnabled = on && isBar
         sizeValue.stringValue = "\(settings.taskbarSize)"
         keepAboveCheckbox.state = settings.taskbarKeepWindowsAbove ? .on : .off
-        keepAboveCheckbox.isEnabled = on
+        keepAboveCheckbox.isEnabled = on && isBar
         let hidden = settings.taskbarHiddenApps
         hiddenCaption.isHidden = hidden.isEmpty
         hiddenStack.isHidden = hidden.isEmpty

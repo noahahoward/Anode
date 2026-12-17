@@ -72,4 +72,44 @@ public enum TaskbarReorder {
         else { return items }
         return moved(items, from: place.from, to: place.to)
     }
+
+    // ── Pinning ─────────────────────────────────────────────────────────────
+
+    /// The entry the Dock keeps for an app or a folder: what the Dock writes itself (`file-tile` for an app, `directory-tile` for a
+    /// folder), with the file's address and its name. The Dock fills in the rest when it restarts.
+    public static func entry(for url: URL, label: String, isFolder: Bool) -> [String: Any] {
+        let address = url.standardizedFileURL.absoluteString
+        var tile: [String: Any] = [
+            "file-data": ["_CFURLString": address.hasSuffix("/") ? address : address + "/", "_CFURLStringType": 15] as [String: Any],
+            "file-label": label,
+            "file-type": isFolder ? 2 : 41,
+        ]
+        if isFolder {
+            tile["arrangement"] = 1; tile["displayas"] = 0; tile["showas"] = 0; tile["preferreditemsize"] = -1
+        }
+        return ["tile-data": tile, "tile-type": isFolder ? "directory-tile" : "file-tile"]
+    }
+
+    /// `pinned` with the app at `app` added just before the pinned app at `before` (the end when nil or not pinned). Unchanged when
+    /// it is already pinned: the Dock never holds an app twice.
+    public static func pinned(_ pinned: [[String: Any]], adding app: URL, label: String, before: URL?) -> [[String: Any]] {
+        let paths = pinned.map(path(of:))
+        guard !paths.contains(where: { $0 == normalized(app.path) }) else { return pinned }
+        var copy = pinned
+        let at = before.flatMap { target in paths.firstIndex(where: { $0 == normalized(target.path) }) } ?? copy.count
+        copy.insert(entry(for: app, label: label, isFolder: false), at: at)
+        return copy
+    }
+
+    /// Pin an app: back the list up, write it with the app added, and restart the Dock. False when it was pinned already.
+    @discardableResult
+    public static func pin(app: URL, label: String, before: URL?, in store: DockPinnedStore) -> Bool {
+        guard let current = store.pinnedApps() else { return false }
+        let next = pinned(current, adding: app, label: label, before: before)
+        guard next.count != current.count else { return false }
+        store.backUp(current)
+        store.savePinnedApps(next)
+        store.restartDock()
+        return true
+    }
 }

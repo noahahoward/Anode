@@ -10,7 +10,7 @@ final class TaskbarSnappingTests: XCTestCase {
         let screen = CGRect(x: 0, y: 0, width: 1800, height: 1169)
         let visible = CGRect(x: 0, y: 0, width: 1800, height: 1169 - 38)
         let area = WindowGeometry.usableArea(screenFrame: screen, visibleFrame: visible, userAutoHidesDock: true,
-                                             primaryHeight: 1169, bottomReserved: 48)
+                                             primaryHeight: 1169, reserved: ScreenInsets(bottom: 48))
         XCTAssertEqual(area.maxY, 1169 - 48, "the bottom edge of the area is the top of the bar, in the window server's coordinates")
         XCTAssertEqual(area.minY, 38)
     }

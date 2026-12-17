@@ -40,6 +40,27 @@ final class LiveDockSettings: DockSettingsStore {
     }
 }
 
+/// `com.apple.dock` as the Dock replica reads the person's settings.
+final class LiveDockPreferenceSource: DockPreferenceSource {
+    private static let domain = "com.apple.dock" as CFString
+
+    func value(forKey key: String) -> Any? {
+        CFPreferencesAppSynchronize(Self.domain)
+        return CFPreferencesCopyAppValue(key as CFString, Self.domain)
+    }
+}
+
+/// Writes the person's other Dock choices the divider's menu offers (magnification, position, minimize effect). The Dock reads them
+/// when it starts, so it is restarted, as it is for the real Dock's own menu.
+enum DockPreferenceWriter {
+    static func set(_ key: String, _ value: CFPropertyList) {
+        let domain = "com.apple.dock" as CFString
+        CFPreferencesSetAppValue(key as CFString, value, domain)
+        CFPreferencesAppSynchronize(domain)
+        LiveDockSettings().restartDock()
+    }
+}
+
 /// The record, in the app's own preferences (the domain uninstall clears with the rest of the settings, after it has put the
 /// Dock back).
 final class DefaultsTaskbarRecords: TaskbarRecordStore {
@@ -83,6 +104,12 @@ final class LiveDockPinned: DockPinnedStore {
     func pinnedApps() -> [[String: Any]]? {
         CFPreferencesAppSynchronize(Self.domain)
         return CFPreferencesCopyAppValue("persistent-apps" as CFString, Self.domain) as? [[String: Any]]
+    }
+
+    /// The folders and files pinned beside the Trash (`persistent-others`), for their stack settings.
+    func pinnedOthers() -> [[String: Any]] {
+        CFPreferencesAppSynchronize(Self.domain)
+        return (CFPreferencesCopyAppValue("persistent-others" as CFString, Self.domain) as? [[String: Any]]) ?? []
     }
 
     func savePinnedApps(_ apps: [[String: Any]]) {

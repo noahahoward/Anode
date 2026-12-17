@@ -135,6 +135,7 @@ public final class Settings {
         public static let taskbarEnabled = "taskbarEnabled"
         public static let taskbarKeepWindowsAbove = "taskbarKeepWindowsAbove"
         public static let taskbarAppsAlignment = "taskbarAppsAlignment"
+        public static let taskbarStyle = "taskbarStyle"
         public static let taskbarHiddenApps = "taskbarHiddenApps"
         public static let taskbarSize = "taskbarSize"
         /// Holding a temperature (Fans tab): whether it drives the fans, and which temperature it follows. The stored name
@@ -333,6 +334,8 @@ public final class Settings {
         static let taskbarEnabled = false
         static let taskbarKeepWindowsAbove = true
         static let taskbarAppsAlignment = TaskbarAlignment.left
+        /// The bar, until the person picks the Dock look; an update never changes it.
+        static let taskbarStyle = TaskbarStyle.bar
         static let taskbarSize = 28
         /// OFF: the curve writes to the fans, so the person turns it on. An update never changes it.
         static let fanCurveEnabled = false
@@ -477,6 +480,7 @@ public final class Settings {
         var taskbarEnabled: Bool
         var taskbarKeepWindowsAbove: Bool
         var taskbarAppsAlignment: TaskbarAlignment
+        var taskbarStyle: TaskbarStyle
         var taskbarSize: Int
         var taskbarHiddenApps: [String]
         var fanCurveEnabled: Bool
@@ -829,6 +833,10 @@ public final class Settings {
         guard let text = d.string(forKey: storageKey(Key.menuBarHiderArrangement)),
               let data = text.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(BarArrangement.self, from: data)
+    }
+
+    private static func readTaskbarStyle(_ d: UserDefaults) -> TaskbarStyle {
+        d.string(forKey: storageKey(Key.taskbarStyle)).flatMap(TaskbarStyle.init(rawValue:)) ?? Default.taskbarStyle
     }
 
     private static func readTaskbarAlignment(_ d: UserDefaults) -> TaskbarAlignment {
@@ -1446,6 +1454,17 @@ public final class Settings {
         set { writeInt(Key.taskbarSize, \.taskbarSize, newValue, Default.taskbarSize, Settings.taskbarSizeRange) }
     }
 
+    /// The Taskbar's look: the bar, or the Dock recreation.
+    public var taskbarStyle: TaskbarStyle {
+        get { Settings.readTaskbarStyle(defaults) }
+        set {
+            guard newValue != taskbarStyle else { return }
+            lock.lock(); snapshot.taskbarStyle = newValue; lock.unlock()
+            defaults.set(newValue.rawValue, forKey: Settings.storageKey(Key.taskbarStyle))
+            notify(Key.taskbarStyle)
+        }
+    }
+
     public var taskbarAppsAlignment: TaskbarAlignment {
         get { Settings.readTaskbarAlignment(defaults) }
         set {
@@ -1794,6 +1813,7 @@ public final class Settings {
         if old.taskbarEnabled != now.taskbarEnabled { notify(Key.taskbarEnabled) }
         if old.taskbarKeepWindowsAbove != now.taskbarKeepWindowsAbove { notify(Key.taskbarKeepWindowsAbove) }
         if old.taskbarAppsAlignment != now.taskbarAppsAlignment { notify(Key.taskbarAppsAlignment) }
+        if old.taskbarStyle != now.taskbarStyle { notify(Key.taskbarStyle) }
         if old.taskbarSize != now.taskbarSize { notify(Key.taskbarSize) }
         if old.taskbarHiddenApps != now.taskbarHiddenApps { notify(Key.taskbarHiddenApps) }
         if old.fanCurveEnabled != now.fanCurveEnabled { notify(Key.fanCurveEnabled) }
@@ -2065,6 +2085,7 @@ public final class Settings {
                taskbarEnabled: readBool(d, Key.taskbarEnabled, Default.taskbarEnabled),
                taskbarKeepWindowsAbove: readBool(d, Key.taskbarKeepWindowsAbove, Default.taskbarKeepWindowsAbove),
                taskbarAppsAlignment: readTaskbarAlignment(d),
+               taskbarStyle: readTaskbarStyle(d),
                taskbarSize: readInt(d, Key.taskbarSize, Default.taskbarSize, taskbarSizeRange),
                taskbarHiddenApps: readIDList(d, Key.taskbarHiddenApps),
                fanCurveEnabled: readBool(d, Key.fanCurveEnabled, Default.fanCurveEnabled),

@@ -36,11 +36,15 @@ enum DockAX {
             let id = url.flatMap(bundleID(of:))
             // The Dock clears its running dot a moment after an app quits; the system knows at once, so both must agree.
             var running = v[3] as? Bool
+            var background = false
             if running == true, let id, NSRunningApplication.runningApplications(withBundleIdentifier: id).allSatisfy({ $0.isTerminated }) {
+                // The Dock says running and no app is: it was quit and keeps running in the background (macOS 27), or it quit a
+                // moment ago and the Dock has not caught up.
                 running = false
+                background = true
             }
             return TaskbarItem.parse(index: index, subrole: v[0] as? String, title: v[1] as? String, url: url,
-                                     bundleID: id, isRunning: running, badge: v[4] as? String)
+                                     bundleID: id, isRunning: running, isBackground: background, badge: v[4] as? String)
         }
     }
 
@@ -270,4 +274,14 @@ private func dockWatcherCallback(observer: AXObserver, element: AXUIElement, not
                                  refcon: UnsafeMutableRawPointer?) {
     guard let refcon else { return }
     Unmanaged<DockAXWatcher>.fromOpaque(refcon).takeUnretainedValue().changed()
+}
+
+
+extension DockAX {
+    /// The size slider the real Dock's divider carries: 0 (tile 16) to 1 (tile 128). Setting it makes the Dock resize and write its
+    /// own tile size, the way dragging the divider does.
+    static func setSizeFraction(_ fraction: Double) {
+        guard let divider = rawItems().first(where: { values($0, [kAXSubroleAttribute])[0] as? String == "AXSeparatorDockItem" }) else { return }
+        AXUIElementSetAttributeValue(divider, kAXValueAttribute as CFString, NSNumber(value: min(1, max(0, fraction))))
+    }
 }

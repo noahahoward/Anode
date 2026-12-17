@@ -1,0 +1,93 @@
+import XCTest
+@testable import PowerKit
+
+final class DockReplicaRevealTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1000)
+    private func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+
+    func testWithAutoHideOffTheShelfIsAlwaysShown() {
+        var plan = DockReplicaRevealPlan(autohide: false, delay: 0, now: t0)
+        plan.update(pointerAtEdge: false, pointerOnShelf: false, held: false, now: at(5))
+        XCTAssertTrue(plan.isShown)
+        XCTAssertEqual(plan.fraction(now: at(5)), 1, accuracy: 1e-9)
+    }
+
+    func testThePointerAtTheEdgeRevealsItAfterTheWait() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
+        XCTAssertEqual(plan.fraction(now: t0), 0, accuracy: 1e-9)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.05))
+        XCTAssertFalse(plan.isShown)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1 + DockReplicaRevealPlan.baseLatency + 0.01))
+        XCTAssertTrue(plan.isShown)
+    }
+
+    func testThePersonsOwnDelayIsAddedToTheWait() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0.5, now: t0)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.4))
+        XCTAssertFalse(plan.isShown)
+        XCTAssertEqual(plan.nextCheck()?.timeIntervalSince(at(1)) ?? 0, 0.6, accuracy: 1e-9)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.61))
+        XCTAssertTrue(plan.isShown)
+    }
+
+    func testLeavingTheEdgeBeforeTheWaitEndsStartsItOver() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0.5, now: t0)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
+        plan.update(pointerAtEdge: false, pointerOnShelf: false, held: false, now: at(1.3))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.4))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.9))
+        XCTAssertFalse(plan.isShown)
+    }
+
+    func testItHidesAtOnceWhenThePointerLeaves() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.2))
+        XCTAssertTrue(plan.isShown)
+        plan.update(pointerAtEdge: false, pointerOnShelf: true, held: false, now: at(3))
+        XCTAssertTrue(plan.isShown, "the pointer is still on the shelf")
+        plan.update(pointerAtEdge: false, pointerOnShelf: false, held: false, now: at(4))
+        XCTAssertFalse(plan.isShown)
+    }
+
+    func testAMenuAPreviewOrADragHoldsItUp() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.2))
+        plan.update(pointerAtEdge: false, pointerOnShelf: false, held: true, now: at(5))
+        XCTAssertTrue(plan.isShown)
+        plan.update(pointerAtEdge: false, pointerOnShelf: false, held: false, now: at(6))
+        XCTAssertFalse(plan.isShown)
+    }
+
+    func testTheSlideTakesTheMeasuredTimeAndEasesOut() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.2))
+        let begin = at(1.2)
+        XCTAssertEqual(plan.fraction(now: begin), 0, accuracy: 1e-9)
+        XCTAssertGreaterThan(plan.fraction(now: begin.addingTimeInterval(0.115)), 0.7)
+        XCTAssertEqual(plan.fraction(now: begin.addingTimeInterval(DockReplicaRevealPlan.slideDuration)), 1, accuracy: 1e-9)
+        XCTAssertFalse(plan.isSliding(now: begin.addingTimeInterval(0.3)))
+    }
+
+    func testReversingMidSlideContinuesFromWhereItIs() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.2))
+        let mid = at(1.2).addingTimeInterval(0.1)
+        let before = plan.fraction(now: mid)
+        plan.update(pointerAtEdge: false, pointerOnShelf: false, held: false, now: mid)
+        XCTAssertEqual(plan.fraction(now: mid), before, accuracy: 1e-9)
+        XCTAssertLessThan(plan.fraction(now: mid.addingTimeInterval(0.05)), before)
+    }
+
+    func testTurningAutoHideOffBringsTheShelfBack() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
+        plan.configure(autohide: false, delay: 0, now: at(1))
+        XCTAssertTrue(plan.isShown)
+        XCTAssertEqual(plan.fraction(now: at(2)), 1, accuracy: 1e-9)
+    }
+}

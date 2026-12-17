@@ -104,18 +104,22 @@ enum WindowGeometry {
     ///
     /// `screenFrame` and `visibleFrame` are AppKit's (origin bottom-left); `primaryHeight` flips them.
     ///
-    /// `bottomReserved` is a strip along the bottom edge something of Anode's own covers (the taskbar) that the Dock no
-    /// longer reserves: windows are placed above it.
+    /// `reserved` is the strip along each edge something of Anode's own covers (the taskbar) that the Dock no
+    /// longer reserves: windows are placed clear of it, whatever the Dock setting.
     static func usableArea(screenFrame: CGRect, visibleFrame: CGRect, userAutoHidesDock: Bool,
-                           primaryHeight: CGFloat, bottomReserved: CGFloat = 0) -> CGRect {
-        let area: CGRect
+                           primaryHeight: CGFloat, reserved: ScreenInsets = .zero) -> CGRect {
+        var area: CGRect
         if userAutoHidesDock {
             let menuBar = max(0, screenFrame.maxY - visibleFrame.maxY)
-            area = CGRect(x: screenFrame.minX, y: screenFrame.minY + bottomReserved, width: screenFrame.width,
-                          height: screenFrame.height - menuBar - bottomReserved)
+            area = CGRect(x: screenFrame.minX, y: screenFrame.minY, width: screenFrame.width,
+                          height: screenFrame.height - menuBar)
         } else {
             area = visibleFrame
         }
+        // AppKit's coordinates: the bottom strip raises the area's bottom edge.
+        area = CGRect(x: area.minX + reserved.left, y: area.minY + reserved.bottom,
+                      width: max(0, area.width - reserved.left - reserved.right),
+                      height: max(0, area.height - reserved.bottom - reserved.top))
         return CGRect(x: area.minX, y: primaryHeight - area.maxY, width: area.width, height: area.height)
     }
 
@@ -384,11 +388,11 @@ final class WindowSnapper {
     static func usableAreas() -> [CGRect] {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let autoHide = DockIntent.userAutoHidesDock()
-        let reserved = TaskbarRuntime.reservedBottomHeight
+        let reserved = TaskbarRuntime.reservedInsets
         return NSScreen.screens.enumerated().map { index, screen in
             WindowGeometry.usableArea(screenFrame: screen.frame, visibleFrame: screen.visibleFrame,
                                       userAutoHidesDock: autoHide, primaryHeight: primaryHeight,
-                                      bottomReserved: index == 0 ? reserved : 0)
+                                      reserved: index == 0 ? reserved : .zero)
         }
     }
 

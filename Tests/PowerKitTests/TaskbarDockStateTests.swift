@@ -45,6 +45,21 @@ final class TaskbarDockStateTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(TaskbarDockState.hiddenDelay, 1000)
     }
 
+    func testAnAlreadyHiddenDockIsNotRecordedAsTheOnesOwnDelay() {
+        let (state, _, r, _) = make { FakeSettings(log: $0, autohide: true, autohideDelay: TaskbarDockState.hiddenDelay) }
+        state.enable()
+        XCTAssertNil(r.record?.autohideDelay, "Anode's own long delay must never be what the person's Dock is put back to")
+    }
+
+    func testARecordThatHoldsAnodesOwnDelayIsHealedAndRestoresWithNoDelay() {
+        let (state, s, r, _) = make { FakeSettings(log: $0, autohide: true, autohideDelay: TaskbarDockState.hiddenDelay) }
+        r.record = TaskbarDockRecord(autohide: true, autohideDelay: TaskbarDockState.hiddenDelay)
+        state.enable()
+        XCTAssertNil(r.record?.autohideDelay)
+        state.disable()
+        XCTAssertNil(s.autohideDelay)
+    }
+
     func testEnableRecordsAbsentKeysAsAbsent() {
         let (state, _, records, _) = make { FakeSettings(log: $0, autohide: nil, autohideDelay: nil) }
         state.enable()
@@ -147,5 +162,37 @@ final class TaskbarDockStateTests: XCTestCase {
         let r = TaskbarDockRecord(autohide: nil, autohideDelay: 0.2)
         XCTAssertEqual(TaskbarDockRecord.decode(r.encoded()!), r)
         XCTAssertNil(TaskbarDockRecord.decode(Data("junk".utf8)))
+    }
+
+    // ── The person changes auto-hide while the taskbar is on ────────────────
+
+    func testPersonTurningAutoHideOffIsTheirNewChoiceAndTheDockIsHiddenAgain() {
+        let (state, s, records, _) = make { FakeSettings(log: $0, autohide: true) }
+        state.enable()
+        s.autohide = false            // Command-Option-D: auto-hide off; the long delay is still Anode's
+        XCTAssertTrue(state.reconcile())
+        XCTAssertEqual(records.record?.autohide, false)
+        XCTAssertEqual(s.autohide, true)
+        XCTAssertEqual(s.autohideDelay, TaskbarDockState.hiddenDelay)
+        state.disable()
+        XCTAssertEqual(s.autohide, false, "quitting puts back the latest choice")
+    }
+
+    func testPersonSettingADelayIsKeptAndAnodesOwnValuesAreNotAChange() {
+        let (state, s, records, _) = make { FakeSettings(log: $0, autohide: true, autohideDelay: nil) }
+        state.enable()
+        XCTAssertFalse(state.reconcile(), "Anode's own values are no change")
+        s.autohideDelay = 0.4
+        XCTAssertTrue(state.reconcile())
+        XCTAssertEqual(records.record?.autohideDelay, 0.4)
+        XCTAssertEqual(records.record?.autohide, true)
+        XCTAssertEqual(s.autohideDelay, TaskbarDockState.hiddenDelay)
+    }
+
+    func testReconcileWithNoRecordDoesNothing() {
+        let (state, s, _, log) = make { FakeSettings(log: $0, autohide: false) }
+        XCTAssertFalse(state.reconcile())
+        XCTAssertEqual(s.restarts, 0)
+        XCTAssertTrue(log.lines.isEmpty)
     }
 }

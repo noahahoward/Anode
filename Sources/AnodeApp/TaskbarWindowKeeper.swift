@@ -7,7 +7,7 @@ import PowerKit
 /// it stopped moving. It watches only the front app's focused window through accessibility notifications, so it costs
 /// nothing while no window is moving.
 final class TaskbarWindowKeeper {
-    private let barHeight: () -> CGFloat
+    private let reserved: () -> ScreenInsets
     private let isBarShowing: () -> Bool
     private var observer: AXObserver?
     private var observedPID: pid_t?
@@ -27,8 +27,8 @@ final class TaskbarWindowKeeper {
     var onFullScreenChange: ((Bool) -> Void)?
     private var frontIsFullScreen = false
 
-    init(barHeight: @escaping () -> CGFloat, isBarShowing: @escaping () -> Bool) {
-        self.barHeight = barHeight
+    init(reserved: @escaping () -> ScreenInsets, isBarShowing: @escaping () -> Bool) {
+        self.reserved = reserved
         self.isBarShowing = isBarShowing
     }
 
@@ -142,10 +142,12 @@ final class TaskbarWindowKeeper {
         // Full screen on the main screen: the bar stands aside, as the Dock does.
         let fullScreen = (v[3] as? Bool) == true && origin.x >= -1 && origin.x < screen.frame.width
         setFullScreen(fullScreen)
-        guard shrinksWindows, !fullScreen, isBarShowing() else { return }
+        let insets = reserved()
+        // A Dock that floats over windows (auto-hide) reserves nothing, so no window is moved for it.
+        guard shrinksWindows, !fullScreen, isBarShowing(), !insets.isZero else { return }
         // The window server's coordinates for the main screen start at its top-left corner, which is (0, 0).
         let area = CGRect(x: 0, y: 0, width: screen.frame.width, height: screen.frame.height)
-        guard let fitted = TaskbarWindowFit.fitted(CGRect(origin: origin, size: size), screen: area, barHeight: barHeight()) else {
+        guard let fitted = TaskbarWindowFit.fitted(CGRect(origin: origin, size: size), screen: area, reserved: insets) else {
             attempts = 0
             return
         }

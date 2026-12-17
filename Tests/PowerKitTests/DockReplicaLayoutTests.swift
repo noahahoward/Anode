@@ -1,0 +1,79 @@
+import XCTest
+@testable import PowerKit
+
+final class DockReplicaLayoutTests: XCTestCase {
+    private let screen = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+
+    /// The owner's Dock: 16 apps, a separator, the Trash.
+    private func items(apps: Int = 16) -> [TaskbarItem] {
+        (0..<apps).map { TaskbarItem(index: $0, kind: .app, title: "A\($0)") }
+            + [TaskbarItem(index: apps, kind: .separator), TaskbarItem(index: apps + 1, kind: .trash, title: "Trash")]
+    }
+
+    func testMeasuredShelvesAtTheTileSizesOfTheRealDock() {
+        // docs/dock-replica-metrics.md: shelf width 1202.5 at 64, 1622.5 at 88; heights 84 and 108; 5 pt from the edge.
+        let r64 = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 64, orientation: .bottom, screen: screen)
+        XCTAssertEqual(r64.shelf.width, 1202.5, accuracy: 1)
+        XCTAssertEqual(r64.shelf.height, 84, accuracy: 0.01)
+        XCTAssertEqual(r64.shelf.minY, 5, accuracy: 0.01)
+        XCTAssertEqual(r64.shelf.midX, 900, accuracy: 0.01)
+        let r88 = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 88, orientation: .bottom, screen: screen)
+        XCTAssertEqual(r88.shelf.width, 1622.5, accuracy: 1)
+        XCTAssertEqual(r88.shelf.height, 108, accuracy: 0.01)
+        XCTAssertEqual(r88.tile, 88)
+    }
+
+    func testSlotsRunLeftToRightWithTheIconCentredInEachAndTheSeparatorNarrow() {
+        let r = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 64, orientation: .bottom, screen: screen)
+        XCTAssertEqual(r.slots[0].rect.width, 68, accuracy: 0.01)
+        XCTAssertEqual(r.slots[1].rect.minX, r.slots[0].rect.maxX, accuracy: 0.01)
+        XCTAssertEqual(r.slots[0].iconRect.size, CGSize(width: 64, height: 64))
+        XCTAssertEqual(r.slots[0].iconRect.midX, r.slots[0].rect.midX, accuracy: 0.01)
+        XCTAssertEqual(r.slots[0].iconRect.midY, r.shelf.midY, accuracy: 0.01)
+        XCTAssertEqual(r.slots[16].rect.width, 30.72, accuracy: 0.1)
+        XCTAssertEqual(r.slots.last!.rect.maxX, r.shelf.maxX - 8, accuracy: 0.01)
+    }
+
+    func testARowTooLongForTheScreenShrinksTheTileToTheRealDocksLimit() {
+        // The real Dock at tile 128: the shelf is 0.9125 of the screen (1642.5 pt) and each tile slot 93.16 pt.
+        let r = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 128, orientation: .bottom, screen: screen)
+        XCTAssertEqual(r.shelf.width, 1642.5, accuracy: 0.5)
+        XCTAssertEqual(r.slots[0].rect.width, 93.16, accuracy: 0.3)
+        XCTAssertLessThan(r.tile, 128)
+        XCTAssertGreaterThanOrEqual(r.shelf.minX, 0)
+        XCTAssertLessThanOrEqual(r.shelf.maxX, screen.maxX)
+    }
+
+    func testTheEyeIsTheLastSlotAndKeepsItsPlaceInsideTheShelf() {
+        let r = DockReplicaLayout.layout(items: items(), hasEye: true, tile: 64, orientation: .bottom, screen: screen)
+        XCTAssertEqual(r.slots.last?.target, .eye)
+        XCTAssertEqual(r.slots.last!.rect.width, 68 * DockReplicaLayout.eyeShare, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(r.slots.last!.rect.maxX, r.shelf.maxX)
+    }
+
+    func testLeftAndRightDocksRunTopToBottomBelowTheMenuBar() {
+        let left = DockReplicaLayout.layout(items: items(apps: 6), hasEye: false, tile: 64, orientation: .left, screen: screen, menuBarInset: 39)
+        XCTAssertEqual(left.shelf.minX, 5, accuracy: 0.01)
+        XCTAssertEqual(left.shelf.width, 84, accuracy: 0.01)
+        XCTAssertEqual(left.slots[0].rect.maxY, left.shelf.maxY - 8, accuracy: 0.01)
+        XCTAssertGreaterThan(left.slots[0].rect.minY, left.slots[1].rect.minY)
+        XCTAssertLessThanOrEqual(left.shelf.maxY, screen.maxY - 39)
+        let right = DockReplicaLayout.layout(items: items(apps: 6), hasEye: false, tile: 64, orientation: .right, screen: screen, menuBarInset: 39)
+        XCTAssertEqual(right.shelf.maxX, screen.maxX - 5, accuracy: 0.01)
+    }
+
+    func testASideDockWithTooManyItemsShrinksToFitBelowTheMenuBar() {
+        let r = DockReplicaLayout.layout(items: items(apps: 40), hasEye: false, tile: 64, orientation: .left, screen: screen, menuBarInset: 39)
+        XCTAssertLessThan(r.tile, 64)
+        XCTAssertLessThanOrEqual(r.shelf.height, (screen.height - 39) * DockReplicaMetrics.maxLengthShare + 0.5)
+    }
+
+    func testMetricsMatchTheMeasuredTable() {
+        for (tile, item, thickness) in [(16, 18, 30), (24, 26, 38), (32, 34, 46), (48, 52, 68), (64, 68, 84), (80, 84, 100)] {
+            XCTAssertEqual(DockReplicaMetrics.itemLength(tile: CGFloat(tile)), CGFloat(item), accuracy: 0.01, "tile \(tile)")
+            XCTAssertEqual(DockReplicaMetrics.shelfThickness(tile: CGFloat(tile)), CGFloat(thickness), accuracy: 0.01, "tile \(tile)")
+        }
+        XCTAssertEqual(DockReplicaMetrics.cornerReach(thickness: 84), 26.04, accuracy: 0.1)
+        XCTAssertEqual(DockReplicaMetrics.cornerReach(thickness: 108), 28)
+    }
+}

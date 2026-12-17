@@ -6,14 +6,17 @@ import PowerKit
 final class TaskbarLiveSurface: TaskbarSurface {
     private let settings: Settings
     private let previews: () -> DockPreviews?
-    private let panel = TaskbarPanel()
+    /// The look on screen: the Windows-style bar or the Dock replica. Swapped when the style setting changes.
+    private var panel: TaskbarDisplay
+    private var shownStyle: TaskbarStyle
     private let bounce = TaskbarBounce()
-    private lazy var keeper = TaskbarWindowKeeper(barHeight: { [weak self] in self?.barHeight ?? 0 },
+    private lazy var keeper = TaskbarWindowKeeper(reserved: { [weak self] in self?.reservedInsets ?? .zero },
                                                   isBarShowing: { [weak self] in self?.panel.isVisible == true })
     /// The front app's window is full screen on the main screen (a browser's full-screen video has no Space of its own, so the
     /// window list alone does not show it).
     private var frontFullScreen = false
     private let actions = TaskbarActions()
+    private let stack = DockReplicaStack()
     private let reveal = TaskbarReveal(authenticator: LAAuthenticator())
     private let hiddenList = TaskbarHiddenList()
     private let menuSession = TaskbarMenuSession()
@@ -35,9 +38,36 @@ final class TaskbarLiveSurface: TaskbarSurface {
     /// After the Dock restarts it reports a wrong layout for about 15 seconds (measured).
     static let restartHold: TimeInterval = 20
 
-    init(settings: Settings, previews: @escaping () -> DockPreviews?) {
+    /// The person's own Dock settings, read each time the shelf is drawn (the Dock's preferences carry no change notice).
+    private let preferences: () -> DockPreferences
+
+    init(settings: Settings, previews: @escaping () -> DockPreviews?,
+         preferences: @escaping () -> DockPreferences = {
+             DockPreferences.read(from: LiveDockPreferenceSource(), record: DefaultsTaskbarRecords().load())
+         }) {
         self.settings = settings
         self.previews = previews
+        self.preferences = preferences
+        shownStyle = settings.taskbarStyle
+        panel = Self.makeDisplay(for: settings.taskbarStyle)
+        wire()
+    }
+
+    /// The window for a look.
+    private static func makeDisplay(for style: TaskbarStyle) -> TaskbarDisplay {
+        switch style {
+        case .bar: return TaskbarPanel()
+        case .dock: return DockReplicaPanel()
+        }
+    }
+
+    /// The style changed in Settings: the old window goes away and the new look takes its place, without touching the real Dock.
+    private func swapDisplayIfNeeded() {
+        guard settings.taskbarStyle != shownStyle else { return }
+        stack.close()
+        panel.close()
+        shownStyle = settings.taskbarStyle
+        panel = Self.makeDisplay(for: shownStyle)
         wire()
     }
 
@@ -86,6 +116,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
         distributedToken = nil
         hiddenList.close()
         reveal.lock()
+        stack.close()
         panel.close()
     }
 
@@ -96,6 +127,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
             watchForReturn()
             return
         }
+        swapDisplayIfNeeded()
         items = DockAX.items()
         render()
         panel.refresh(height: barHeight, hidden: frontFullScreen)
@@ -125,14 +157,39 @@ final class TaskbarLiveSurface: TaskbarSurface {
     /// A click on an app: the Dock opens or switches to it, and an app that is not running yet bounces until it has started, as it
     /// does in the Dock.
     private func activate(_ item: TaskbarItem) {
+        if shownStyle == .dock, item.kind == .folder, let url = item.url, openStack(url, item) { return }
+        stack.close()
         let launching = item.kind == .app && !item.isRunning
         DockAX.press(item)
-        guard launching, let frame = panel.view.iconFrameOnScreen(of: item), let image = panel.view.iconImage(of: item) else { return }
+        guard launching, let frame = panel.iconFrameOnScreen(of: item), let image = panel.iconImage(of: item) else { return }
         bounce.start(item: item, frame: frame, image: image)
+    }
+
+    /// A folder tile on the Dock replica: its stack opens the way the real Dock's does. False when there is nowhere to put it.
+    private func openStack(_ url: URL, _ item: TaskbarItem) -> Bool {
+        guard let tile = panel.iconFrameOnScreen(of: item), let shelf = panel.frame, let screen = NSScreen.screens.first else { return false }
+        let settings = DockStackSettings.read(others: LiveDockPinned().pinnedOthers(), folder: url)
+        stack.onChange = { [weak self] in self?.panel.openStackURL = self?.stack.openFolder }
+        previews()?.hideFromBar()
+        stack.toggle(folder: url, tile: tile, shelf: shelf, screen: screen, settings: settings) { [weak self] menu in
+            self?.panel.popUp(menu, at: NSPoint(x: tile.midX, y: shelf.maxY))
+        }
+        return true
     }
 
     /// How tall the bar is now, for windows that must stay above it.
     var barHeight: CGFloat { TaskbarGeometry.barHeight(size: settings.taskbarSize) }
+
+    /// What the bar takes from the screen, on each edge, for windows that must stay clear of it.
+    var reservedInsets: ScreenInsets {
+        switch shownStyle {
+        case .bar: return TaskbarReservedInsets.bar(height: barHeight)
+        case .dock:
+            let prefs = preferences()
+            let thickness = panel.shelfThickness ?? DockReplicaMetrics.shelfThickness(tile: CGFloat(prefs.tileSize))
+            return TaskbarReservedInsets.dock(prefs: prefs, shelfThickness: thickness)
+        }
+    }
 
     /// Draw the zones from `items` and the current settings.
     private func render() {
@@ -140,9 +197,11 @@ final class TaskbarLiveSurface: TaskbarSurface {
         let hidden = Set(settings.taskbarHiddenApps)
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let zones = TaskbarZoneBuilder.zones(items: items, hiddenIDs: hidden, frontmostID: front, revealed: reveal.isUnlocked)
-        panel.update(zones: zones, alignment: settings.taskbarAppsAlignment)
-        panel.view.isUnlocked = reveal.isUnlocked
-        panel.view.trashIsFull = TaskbarSystem.trashIsFull()
+        panel.configure(preferences: preferences())
+        let ordered = DockReplicaItems.ordered(items: items, hiddenIDs: hidden, frontmostID: front, revealed: reveal.isUnlocked)
+        panel.update(zones: zones, alignment: settings.taskbarAppsAlignment, ordered: ordered)
+        panel.isUnlocked = reveal.isUnlocked
+        panel.trashIsFull = TaskbarSystem.trashIsFull()
     }
 
     /// While the bar is not showing (or a hold is on), look again every moment; once it shows and nothing holds, stop.
@@ -171,10 +230,18 @@ final class TaskbarLiveSurface: TaskbarSurface {
     // ── What the bar does ───────────────────────────────────────────────────
 
     private func wire() {
-        let view = panel.view
+        let view = panel
         view.iconProvider = { [weak self] item in self?.minimizedIcons[item.title] }
         view.onActivate = { [weak self] item in self?.activate(item) }
-        bounce.onChange = { [weak self] paths in self?.panel.view.hiddenIconPaths = paths }
+        bounce.onChange = { [weak self] paths in self?.panel.hiddenIconPaths = paths }
+        view.holdsShown = { [weak self] in
+            guard let self else { return false }
+            return self.menuSession.isOpen || self.hiddenList.isOpen || self.previews()?.isShowingPreview == true
+        }
+        view.onDividerMenu = { [weak self] point in self?.showDividerMenu(at: point) }
+        view.onResize = { [weak self] tile, final in self?.resized(tile: tile, final: final) }
+        view.onDragOut = { [weak self] item, point in self?.dragOut(item, at: point) }
+        view.onPin = { [weak self] urls, before in self?.pin(urls, before: before) }
         view.onSearch = { [weak self] in self?.actions.searchPressed() }
         view.onSecondary = { [weak self] item, point in self?.showMenu(for: item, at: point) }
         view.onEye = { [weak self] anchor in self?.eyePressed(anchor) }
@@ -207,13 +274,90 @@ final class TaskbarLiveSurface: TaskbarSurface {
         let menu = TaskbarMenuBuilder.menu(from: node, extra: extras,
                                            pick: { path in DispatchQueue.main.async { DockAX.choose(path: path, in: item) } },
                                            extraPick: { [weak self] extra in self?.apply(extra) })
-        guard !menu.items.isEmpty, let window = panel.view.window else { return }
-        // Opened from the bar's top edge, under the pointer's column: the bar is at the bottom of the screen, so AppKit puts the
-        // menu above that point, clear of the icons (a menu opened at the pointer covered half the bar, and its submenu was
-        // pushed up away from the entry that opened it).
-        let anchor = NSPoint(x: screenPoint.x, y: window.frame.maxY)
-        let inWindow = window.convertFromScreen(NSRect(origin: anchor, size: .zero)).origin
-        menu.popUp(positioning: nil, at: panel.view.convert(inWindow, from: nil), in: panel.view)
+        guard !menu.items.isEmpty else { return }
+        panel.popUp(menu, at: screenPoint)
+    }
+
+    // ── Taking tiles off the Dock and putting apps on ───────────────────────
+
+    /// An app tile was dragged off the shelf and let go: the Dock removes it with its puff of smoke, by its own menu entry (a
+    /// running app keeps its tile until it quits; the Finder and the Trash have no such entry, so nothing happens to them).
+    private func dragOut(_ item: TaskbarItem, at point: NSPoint) {
+        guard let node = DockAX.menu(for: item), let path = node.path(titled: "Remove from Dock") else { return }
+        NSAnimationEffect.poof.show(centeredAt: point, size: .zero)
+        DispatchQueue.main.async { DockAX.choose(path: path, in: item) }
+    }
+
+    /// App bundles dropped on the shelf: pinned before the tile they were dropped at (the end when none).
+    private func pin(_ urls: [URL], before: TaskbarItem?) {
+        var changed = false
+        for url in urls {
+            let label = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            // One Dock restart for the lot: the list is written for each, the Dock restarted once at the end.
+            guard TaskbarReorder.pin(app: url, label: label, before: before?.url, in: LiveDockPinned()) else { continue }
+            changed = true
+            // Shown at once, in the place it was dropped; the Dock is not read again until it has restarted.
+            let at = before.flatMap { b in items.firstIndex(where: { $0.url == b.url && $0.title == b.title }) }
+                ?? items.firstIndex(where: { $0.kind == .separator }) ?? items.count
+            let id = Bundle(url: url)?.bundleIdentifier
+            items.insert(TaskbarItem(index: at, kind: .app, title: label, url: url, bundleID: id,
+                                     isRunning: id.map { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty } ?? false), at: at)
+        }
+        if changed { render() }
+        if changed { holdUntil = Date().addingTimeInterval(Self.restartHold); watchForReturn() }
+    }
+
+    // ── The divider ─────────────────────────────────────────────────────────
+
+    /// The divider's menu, worded from the person's own Dock settings and carried out the way the real one does.
+    private func showDividerMenu(at screenPoint: NSPoint) {
+        guard menuSession.begin() else { return }
+        defer { menuSession.end() }
+        previews()?.hideFromBar()
+        func build(_ entries: [DockDividerMenu.Entry]) -> NSMenu {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for entry in entries {
+                switch entry {
+                case .separator: menu.addItem(.separator())
+                case .submenu(let title, let sub):
+                    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                    item.submenu = build(sub)
+                    menu.addItem(item)
+                case .item(let title, let checked, let action):
+                    let item = NSMenuItem(title: title, action: #selector(TaskbarMenuBuilder.MenuAction.run), keyEquivalent: "")
+                    let run = TaskbarMenuBuilder.MenuAction { [weak self] in self?.dividerAction(action) }
+                    item.target = run
+                    item.representedObject = run
+                    item.state = checked ? .on : .off
+                    menu.addItem(item)
+                }
+            }
+            return menu
+        }
+        panel.popUp(build(DockDividerMenu.entries(for: preferences())), at: screenPoint)
+    }
+
+    private func dividerAction(_ action: DockDividerMenu.Action) {
+        switch action {
+        case .setHiding(let on):
+            TaskbarDockState(settings: LiveDockSettings(), records: DefaultsTaskbarRecords()).setPersonsAutohide(on)
+            refresh()
+        case .setMagnification(let on): DockPreferenceWriter.set("magnification", on as CFBoolean)
+        case .setPosition(let o): DockPreferenceWriter.set("orientation", o.rawValue as CFString)
+        case .setMinimizeEffect(let e): DockPreferenceWriter.set("mineffect", e as CFString)
+        case .openSettings:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.Dock-Settings.extension") { NSWorkspace.shared.open(url) }
+        }
+    }
+
+    /// The divider was dragged: the real Dock's own size handle is set, so it writes the tile size the way it does for its own
+    /// divider (at most a few times a second while dragging, and once at the end).
+    private var lastResize = Date.distantPast
+    private func resized(tile: Int, final: Bool) {
+        guard final || Date().timeIntervalSince(lastResize) > 0.15 else { return }
+        lastResize = Date()
+        DockAX.setSizeFraction(DockReplicaMetrics.sizeFraction(tile: CGFloat(tile)))
     }
 
     private func apply(_ extra: TaskbarMenuExtra) {

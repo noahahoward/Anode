@@ -47,3 +47,41 @@ With `autohide-delay` set the start waits that long (not measured separately).
 ## Not measured
 
 Tile sizes 33-47; left and right Docks (Task 9 measures them with the same tools); stack (folder) fan, grid and list; minimized-window tiles; the Dock's own bounce curve (the Bar's `TaskbarBounce` is reused).
+
+# Second measuring session (2026-12-17)
+
+Same method as above, plus the Dock's own AX tree (an open stack exposes its items with frames) and `screencapture -l<Dock window>`.
+The owner's Dock was exported first and re-imported afterwards (diff empty). Test folders held dummy files only.
+
+## Side Docks (1800 x 1169 screen, menu bar 39 pt, tile 51.84 after shrinking)
+
+- Left: shelf x 5 to 77 (gap 5 from the screen's edge, thickness 72 = tile + 20), y 81 to 1127 (length 1046): the shelf is centred below the menu bar with 42 pt
+  left at each end (the bottom Dock leaves 78.75 each side, 0.04375 of the width: the side margin was measured only here, so a fixed 42 pt is used). Items run top to bottom, item pitch = tile + 4, first item 7.8 pt below the shelf's top.
+- Right: the mirror (shelf x 1723 to 1795). Reserved strip 78 pt (visible frame 78 to 1800 / 0 to 1722), as the bottom Dock's strip.
+- Running dot: on the side toward the screen's edge, centred on the tile along the shelf, its outer edge 4 pt in from the shelf's edge (the bottom Dock's dot rule, turned).
+- Hover label: a plain capsule (no arrow), 26 pt high, vertically centred on the tile, 5.5 pt from the shelf's inner edge (to the right of a left Dock, to the left of a right Dock).
+
+## Running in the background (macOS 27)
+
+- An app that was quit and keeps running has `AXIsApplicationRunning` true with no process. Its dot is dimmer (about the colour of white at 30 to 35 %) than a running app's.
+- Hover label: two lines in a rounded capsule 35 pt high: the name (white, 13 pt) and under it "Running in Background" (white at 60 %, 12 pt); the same arrow.
+- Its Control-click menu holds "Stop Running in Background" (the real menu carries it already).
+
+## Press and hover
+
+- Hover: nothing on the tile; only the label appears (about at once). Pressed (mouse down on the tile): the icon darkens, about 40 % black over the artwork; released on the same tile it opens.
+
+## The divider (AXSeparatorDockItem)
+
+- Its `AXValue` is the Dock's size slider, (tilesize - 16) / 112 (0.643 at 88), settable: setting it writes the real tile size live (0.5 gave 72, restored to 88).
+- Its menu: Turn Hiding On/Off, Turn Magnification On/Off, Position on Screen (Left, Bottom, Right, tick on the current), Minimize Using (Genie Effect, Scale Effect), a line, Dock Settings….
+
+## Folder stacks (the tile at the divider's right; a folder tile is shown by `displayas` 0 = stack, 1 = folder; `showas` 1 fan, 2 grid, 3 list, 0 automatic; `arrangement` 1 name ...)
+
+- Fan (tile 80.5 pt, item 84.5 x 100.5): exposed as an `AXList` of `AXImage` under the folder item. First icon 65 pt, bottom 3 pt above the shelf's top, centred on the tile; the next icons rise by 0.803 x tile (64.6) each, grow by about 1.18 pt each (0.0147 x tile) and
+  curve away from the screen's edge: centre offset from the first = 0.685 i² + 2.06 i (0.0085 i² + 0.0256 i in tile units). Icons and their labels turn by atan(slope) (about 14 degrees at the 12th).
+  A label is a dark capsule left of its icon, turned with it. At most 12 slots: with 11 files or fewer, the files then "Open in Finder"; with more, 11 files then "N More in Finder" (N = the rest). The last slot is a round dark tile.
+  While open, the folder's own tile shows a chevron (a dark rounded square with a down arrow).
+- Grid (opened through a popover in the Dock process): 1058 x 822 pt at (712, 241) for 61 files, its bottom at the tile's top; inner scroll area 1024 x 768 (17 pt inset), title (the folder's name, 13 pt, centred) 7 pt from the top, rows 128 pt apart and columns 128 pt apart (8 columns), icons about 66 x 88 with the name under each. Dark panel (about #202020), 16 pt corner, a 1 px lighter rim.
+- List: the system's own NSMenu (items 24 pt high, 152 wide, 178 wide menu), subfolders as submenus; the replica uses an NSMenu too.
+- Not measured: recents, stack contents' sort by date, the grid's size for few files, drag onto a stack.

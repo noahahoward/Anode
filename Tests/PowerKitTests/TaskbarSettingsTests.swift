@@ -43,6 +43,16 @@ final class TaskbarSettingsTests: XCTestCase {
         XCTAssertFalse(Settings(defaults: defaults).taskbarEnabled)
     }
 
+    func testStyleDefaultsToBarAndAnUnknownValueReadsBar() {
+        XCTAssertEqual(Settings(defaults: defaults).taskbarStyle, .bar)
+        defaults.set("neon", forKey: "anode.taskbarStyle")
+        XCTAssertEqual(Settings(defaults: defaults).taskbarStyle, .bar)
+        let s = Settings(defaults: defaults)
+        s.taskbarStyle = .dock
+        XCTAssertEqual(Settings(defaults: defaults).taskbarStyle, .dock)
+        XCTAssertEqual(defaults.string(forKey: "anode.taskbarStyle"), "dock")
+    }
+
     func testStoredNamesAreFrozen() {
         let s = Settings(defaults: defaults)
         s.taskbarEnabled = true
