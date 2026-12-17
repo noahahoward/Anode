@@ -40,6 +40,7 @@ final class DockReplicaPanel: TaskbarDisplay {
         container.addSubview(view)
         view.onDividerBegin = { [weak self] point in self?.dividerBegan(at: point) }
         view.onDividerDrag = { [weak self] point, final in self?.dividerDragged(to: point, final: final) }
+        view.onDividerReposition = { [weak self] point in self?.dividerMoved(to: point) }
         view.onDragOutside = { [weak self] item, point in
             guard let self else { return }
             guard item != nil, let screen = self.screen else { return self.label.hide() }
@@ -269,6 +270,15 @@ final class DockReplicaPanel: TaskbarDisplay {
         case .left: return mouse.x - screen.frame.minX
         case .right: return screen.frame.maxX - mouse.x
         }
+    }
+
+    /// Shift-dragging the divider moves the Dock to the side the pointer is let go nearest: the outer quarters of the screen are the
+    /// left and right sides, the rest the bottom.
+    private func dividerMoved(to mouse: NSPoint) {
+        guard let screen = screen else { return }
+        let across = (mouse.x - screen.frame.minX) / max(screen.frame.width, 1)
+        let side: DockOrientation = across < 0.25 ? .left : (across > 0.75 ? .right : .bottom)
+        if side != preferences.orientation { DockPreferenceWriter.set("orientation", side.rawValue as CFString) }
     }
 
     private func dividerBegan(at mouse: NSPoint) {

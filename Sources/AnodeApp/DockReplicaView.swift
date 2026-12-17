@@ -33,7 +33,10 @@ final class DockReplicaView: NSView, NSDraggingSource {
     var onPin: ([URL], TaskbarItem?) -> Void = { _, _ in }
     var onDividerBegin: (NSPoint) -> Void = { _ in }
     var onDividerDrag: (NSPoint, Bool) -> Void = { _, _ in }
+    /// A Shift-drag of the divider let go at this place on screen: the Dock moves to the nearest side.
+    var onDividerReposition: (NSPoint) -> Void = { _ in }
     private var draggingDivider = false
+    private var dividerRepositions = false
     var onPointerLeft: () -> Void = {}
 
     private var icons: [String: NSImage] = [:]
@@ -76,9 +79,11 @@ final class DockReplicaView: NSView, NSDraggingSource {
         }
     }
 
+    private var resizeCursor: NSCursor { bounds.width > bounds.height ? .resizeUpDown : .resizeLeftRight }
+
     override func resetCursorRects() {
         super.resetCursorRects()
-        let cursor: NSCursor = bounds.width > bounds.height ? .resizeUpDown : .resizeLeftRight
+        let cursor = resizeCursor
         for slot in slots {
             if case .item(let item) = slot.target, item.kind == .separator { addCursorRect(slot.rect, cursor: cursor) }
         }
@@ -230,14 +235,22 @@ final class DockReplicaView: NSView, NSDraggingSource {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         tracking = area
     }
 
+    /// Cursor rects only work in an active app's key window; the shelf is neither, so the divider's resize cursor is set here.
+    override func cursorUpdate(with event: NSEvent) { updateCursor(event) }
+
+    private func updateCursor(_ event: NSEvent) {
+        if divider(at: convert(event.locationInWindow, from: nil)) != nil { resizeCursor.set() } else { NSCursor.arrow.set() }
+    }
+
     override func mouseMoved(with event: NSEvent) {
         onPointerMoved()
+        updateCursor(event)
         setHovered(slot(at: convert(event.locationInWindow, from: nil)))
     }
     override func mouseEntered(with event: NSEvent) { onPointerMoved() }
@@ -274,7 +287,9 @@ final class DockReplicaView: NSView, NSDraggingSource {
         if divider(at: convert(event.locationInWindow, from: nil)) != nil {
             if event.modifierFlags.contains(.control) { onDividerMenu(NSEvent.mouseLocation); return }
             draggingDivider = true
-            onDividerBegin(NSEvent.mouseLocation)
+            dividerRepositions = event.modifierFlags.contains(.shift)
+            resizeCursor.set()
+            if !dividerRepositions { onDividerBegin(NSEvent.mouseLocation) }
             onLabel(nil, .zero)
             return
         }
@@ -290,7 +305,10 @@ final class DockReplicaView: NSView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if draggingDivider { return onDividerDrag(NSEvent.mouseLocation, false) }
+        if draggingDivider {
+            resizeCursor.set()
+            return dividerRepositions ? () : onDividerDrag(NSEvent.mouseLocation, false)
+        }
         guard draggedItem == nil, case .item(let item)? = pressed, item.kind == .app, let start = pressStart,
               hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 4,
               let slot = slots.first(where: { $0.target == .item(item) }) else { return }
@@ -306,6 +324,7 @@ final class DockReplicaView: NSView, NSDraggingSource {
     override func mouseUp(with event: NSEvent) {
         if draggingDivider {
             draggingDivider = false
+            if dividerRepositions { dividerRepositions = false; return onDividerReposition(NSEvent.mouseLocation) }
             return onDividerDrag(NSEvent.mouseLocation, true)
         }
         let slot = slot(at: convert(event.locationInWindow, from: nil))
