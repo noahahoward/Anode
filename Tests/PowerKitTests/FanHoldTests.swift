@@ -92,7 +92,7 @@ final class FanHoldTests: XCTestCase {
     // about thirty seconds, not an instant.
     func testFullSpeedStaysUntilTheChipIsBackAtTheTargetThenDriftsDownOverAboutThirtySeconds() {
         var e = engine(target: 65, .hard)
-        for s in 0...80 { _ = e.step(read(88), now: at(Double(s))) }                  // chip far over: full speed
+        for s in 0...80 { _ = e.step(read(90), now: at(Double(s))) }                  // chip at the maximum: full speed
         XCTAssertEqual(percent(e.step(read(70), now: at(81))), 100, accuracy: 0.01, "cooler but still over the target: held")
         XCTAssertEqual(percent(e.step(read(66), now: at(82))), 100, accuracy: 0.01, "inside the band: held")
         var p = 100.0
@@ -161,6 +161,26 @@ final class FanHoldTests: XCTestCase {
         XCTAssertLessThan(results[1], results[2])
     }
 
+    // The owner's rule: 100 is only for the maximum. A load the fans cannot hold the target against winds the speed up
+    // along a line from half speed at the target to full at the maximum, and not past it on the way.
+    func testFullSpeedIsOnlyAskedForAtTheMaximum() {
+        for agg in FanHoldAggressiveness.allCases {
+            var e = engine(target: 65, agg)
+            var p = 0.0
+            for s in 0...600 { p = percent(e.step(read(83), now: at(Double(s)))) }       // 7 under the 90 maximum, forever
+            // The line from 65 (50) to 90 (100): 83 is 72 %.
+            XCTAssertEqual(p, 50 + 50 * (83 - 65) / 25, accuracy: 0.5, "\(agg): held to the line, not wound up to 100")
+            XCTAssertLessThan(p, 100)
+            var f = engine(target: 65, agg)
+            for s in 0...600 { p = percent(f.step(read(89.9), now: at(Double(s)))) }
+            XCTAssertLessThan(p, 100, "\(agg): a tenth of a degree under the maximum is still not full speed")
+        }
+        var e = engine(target: 65, .gentle)
+        var p = 0.0
+        for s in 0...120 { p = percent(e.step(read(90), now: at(Double(s)))) }
+        XCTAssertEqual(p, 100, accuracy: 0.001, "at the maximum: full speed")
+    }
+
     func testFullSpeedAtTheChipsLimitAndAtTheCeiling() {
         var e = engine(target: 70, .gentle)
         var p = 0.0
@@ -176,7 +196,7 @@ final class FanHoldTests: XCTestCase {
     // Winding up: a long time over the target must not leave the speed stuck high after the chip has cooled.
     func testItDoesNotWindUpWhileAlreadyAtFullSpeed() {
         var e = engine(target: 70, .hard)
-        for s in 0...300 { _ = e.step(read(88), now: at(Double(s))) }          // full speed and still over, for five minutes
+        for s in 0...300 { _ = e.step(read(90), now: at(Double(s))) }          // full speed and still over, for five minutes
         var p = 100.0
         var secondsToFall = 0
         for s in 301...700 {

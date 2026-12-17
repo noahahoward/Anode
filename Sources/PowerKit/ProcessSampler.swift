@@ -202,8 +202,21 @@ public enum ProcessSampler {
         return String(cString: buf)
     }
 
+    /// The name a program is listed under, from its executable path: the file name, except for a binary named only by a
+    /// version number. Claude Code installs itself as `~/.local/share/claude/versions/2.1.349`, so the file name alone
+    /// listed it as "2.1.349" and made a new row at every update; such a binary is named for the folder it is in
+    /// (skipping `versions`), "claude". A name with anything but digits and dots in it (`python3.12`) is left alone.
+    public static func executableName(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard let last = parts.last.map(String.init) else { return path }
+        let isVersion = last.first?.isNumber == true && last.last?.isNumber == true && last.contains(".")
+            && last.allSatisfy { $0.isNumber || $0 == "." } && !last.contains("..")
+        guard isVersion else { return last }
+        return parts.dropLast().reversed().first { $0 != "versions" }.map(String.init) ?? last
+    }
+
     public static func name(fromPath path: String, pid: pid_t) -> String {
-        if !path.isEmpty { return (path as NSString).lastPathComponent }
+        if !path.isEmpty { return executableName(path) }
         var nameBuf = [CChar](repeating: 0, count: 256)
         if proc_name(pid, &nameBuf, UInt32(nameBuf.count)) > 0 {
             return String(cString: nameBuf)

@@ -155,6 +155,29 @@ final class QuitRequestTests: XCTestCase {
                        "Apple event aevt/quit from osascript; a dialog on screen was dismissed for it")
     }
 
+    /// macOS's App Intents service opened Anode and then told it to quit when its lease went idle: not obeyed. A quit
+    /// from anyone else is.
+    func testAQuitFromTheAppIntentsServiceIsIgnoredAndOthersAreNot() {
+        XCTAssertTrue(QuitRequest.ignores(senderPath: "/usr/libexec/linkd"))
+        XCTAssertFalse(QuitRequest.ignores(senderPath: "/usr/bin/osascript"))
+        XCTAssertFalse(QuitRequest.ignores(senderPath: "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"))
+        XCTAssertFalse(QuitRequest.ignores(senderPath: nil), "an unknown sender is a quit like any other")
+    }
+
+    func testTheSendersProgramIsFoundFromItsProcessNumber() {
+        XCTAssertNil(QuitRequest.executablePath(ofProcess: 0))
+        XCTAssertEqual(QuitRequest.executablePath(ofProcess: getpid()).map { URL(fileURLWithPath: $0).lastPathComponent }
+                           .map { $0.isEmpty }, false)
+    }
+
+    func testTheQuitHandlerLooksAtWhoSentItBeforeQuitting() throws {
+        let text = try read("Sources/AnodeApp/QuitRequest.swift")
+        let handler = try XCTUnwrap(text.range(of: "@objc private func handle("))
+        let ignore = try XCTUnwrap(text.range(of: "if Self.ignores(senderPath: path) {", range: handler.upperBound..<text.endIndex))
+        let run = try XCTUnwrap(text.range(of: "run(host: .real", range: handler.upperBound..<text.endIndex))
+        XCTAssertLessThan(ignore.lowerBound, run.lowerBound)
+    }
+
     // ── The app and the scripts, read from the source ───────────────────────
 
     private var root: URL {

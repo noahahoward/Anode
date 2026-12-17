@@ -102,7 +102,7 @@ public enum AppResolver {
         }
 
         // No bundle: a daemon or CLI. Its own name is already the right label.
-        return AppIdentity(name: (path as NSString).lastPathComponent,
+        return AppIdentity(name: ProcessSampler.executableName(path),
                            bundlePath: nil, bundleID: nil, isApp: false)
     }
 }

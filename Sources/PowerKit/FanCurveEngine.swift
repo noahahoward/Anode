@@ -63,6 +63,9 @@ public struct FanCurveEngine {
 
     /// At or above this on the hottest die the answer is 100%, whatever the hold or the chip table says.
     public static let ceilingC: Double = 95
+    /// The most the hold asks for at the target temperature itself: from there the cap rises in a straight line to 100 at the
+    /// maximum, so 100 is only asked for at the maximum (or by the die ceiling and macOS's own pressure).
+    public static let speedCapAtTargetPercent: Double = 50
     /// The ceiling must hold this long before it is full speed at once. One die key can read high for a single look
     /// (a sensor glitch, a core's brief spike) while the chip is nowhere near it; a real climb to 95 °C is still there
     /// a second later. The first look at it makes the next one come a second later.
@@ -317,7 +320,18 @@ public struct FanCurveEngine {
         }
         if over > band {
             let rate = min(riseCap, hold.aggressiveness.riseGain * (over - band))
+            let before = integral
             integral = min(100, integral + rate * seconds)
+            // Full speed is for the maximum: below it the speed is wound up no further than a line that starts at
+            // `speedCapAtTargetPercent` at the target and reaches 100 only at the maximum. A load too big for the fans to
+            // hold the target climbs that line as the chip warms, not to 100 on the way. The cap only stops the rise: a
+            // speed already above it (the chip was at the maximum and has cooled, but is still over the target) is kept,
+            // as it always was, until the chip is back at the target.
+            let span = fullSpeedC - hold.targetC
+            if span > 0 {
+                let cap = Self.speedCapAtTargetPercent + (100 - Self.speedCapAtTargetPercent) * min(1, over / span)
+                integral = min(integral, max(cap, before))
+            }
         } else if over < -band {
             let rate = min(Self.holdFallPercentPerSecond, hold.aggressiveness.fallGain * (-over - band))
             integral = max(0, integral - rate * seconds)

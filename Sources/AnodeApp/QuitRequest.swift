@@ -68,7 +68,32 @@ final class QuitRequest: NSObject {
     }
 
     @objc private func handle(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        let pid = event.attributeDescriptor(forKeyword: 0x73706964 /* 'spid' */)?.int32Value ?? 0
+        let path = Self.executablePath(ofProcess: pid)
+        if Self.ignores(senderPath: path) {
+            FeatureLog.append("run.log", "ignored a quit asked for by \(path ?? "?") (pid \(pid)): macOS's App Intents service "
+                              + "closing an app it had opened, not a person or a script")
+            return
+        }
         run(host: .real, cause: RunTrace.quitCause())
+    }
+
+    /// Programs whose quit request is not obeyed. `linkd` is macOS's App Intents service: it opens an app that has
+    /// nothing to do with it when Apple Intelligence asks about apps, holds a lease, and when the lease has been idle
+    /// "asks the launcher to terminate if appropriate", which sent Anode a quit it never asked for, twice in two days
+    /// (macOS 27 beta; the system log shows `Idle grace period elapsed for dev.anode.app` at the second). Anode has no
+    /// App Intents, so there is nothing for it to close.
+    static let ignoredSenderPaths: Set<String> = ["/usr/libexec/linkd"]
+
+    static func ignores(senderPath: String?) -> Bool {
+        senderPath.map { ignoredSenderPaths.contains($0) } ?? false
+    }
+
+    static func executablePath(ofProcess pid: Int32) -> String? {
+        guard pid > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        return length > 0 ? String(cString: buffer) : nil
     }
 
     /// `cause` is who asked, read while the event is still the current one: by the time a deferred `terminate` runs it
