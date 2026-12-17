@@ -22,6 +22,11 @@ enum DockDirect {
                 other.hide()
             }
             return true
+        case .open:
+            // Only an app: a folder's or the Trash's "Open" is theirs, and an app already running has no such entry.
+            guard item.kind == .app, app == nil, let url = item.url else { return false }
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            return true
         case .raiseWindow(let title):
             guard let app, let window = windows(of: app).first(where: { $0.title == title }) else { return false }
             // As choosing it in the real menu does: bring the app forward, un-minimise the window, put it on top.

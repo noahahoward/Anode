@@ -65,4 +65,11 @@ final class DockDirectActionTests: XCTestCase {
         XCTAssertEqual(DockDirectAction.resolve(menu: menu(), path: [0]), .raiseWindow(title: "Portainer"))
         XCTAssertNil(DockDirectAction.resolve(menu: menu(), path: [4]))   // Show All Windows is below the separator
     }
+
+    func testOpenOnAnAppThatIsNotRunningIsDirect() {
+        let m = DockMenuNode(title: "Calculator", children: [
+            DockMenuNode(title: "Open"), DockMenuNode(title: "Options", children: [DockMenuNode(title: "Keep in Dock", isChecked: true)]),
+        ])
+        XCTAssertEqual(DockDirectAction.resolve(menu: m, path: [0]), .open)
+    }
 }

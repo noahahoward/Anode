@@ -9,6 +9,8 @@ public enum DockDirectAction: Equatable {
     case hide
     case hideOthers
     case showInFinder
+    /// "Open" on an app that is not running (a running app has no such entry).
+    case open
     /// "Keep in Dock" when it is not ticked: put the app on the Dock's pinned list.
     case pin
     /// "Remove from Dock", or "Keep in Dock" when it is ticked: take the app off the pinned list.
@@ -28,6 +30,7 @@ public enum DockDirectAction: Equatable {
         case (1, "Force Quit"): return .forceQuit
         case (1, "Hide"): return .hide
         case (1, "Hide Others"): return .hideOthers
+        case (1, "Open"): return .open
         case (2, "Show in Finder"), (2, "Keep in Dock"), (2, "Remove from Dock"):
             guard menu.node(at: Array(path.dropLast()))?.title == "Options" else { return nil }
             switch entry.title {
