@@ -276,7 +276,15 @@ final class TaskbarLiveSurface: TaskbarSurface {
         let node = DockAX.menu(for: item) ?? DockMenuNode(title: item.title)
         let extras = TaskbarMenuBuilder.extras(for: item, hiddenIDs: Set(settings.taskbarHiddenApps))
         let menu = TaskbarMenuBuilder.menu(from: node, extra: extras,
-                                           pick: { path in DispatchQueue.main.async { DockAX.choose(path: path, in: item) } },
+                                           pick: { path in
+                                               DispatchQueue.main.async {
+                                                   // The standard entries are done here; only an app's own entries need the real menu
+                                                   // opened again (it shows on screen for a moment).
+                                                   if let action = DockDirectAction.resolve(menu: node, path: path),
+                                                      DockDirect.perform(action, for: item) { return }
+                                                   DockAX.choose(path: path, in: item)
+                                               }
+                                           },
                                            extraPick: { [weak self] extra in self?.apply(extra) })
         guard !menu.items.isEmpty else { return }
         panel.popUp(menu, at: screenPoint)
