@@ -181,6 +181,7 @@ if [ "$REMOVE_DATA" = "1" ]; then
     "$SUPPORT/discharge-trend.json"
     "$SUPPORT/lifetime-drain.json"
     "$SUPPORT/dock-previews.log"
+    "$SUPPORT/taskbar.log"
     "$SUPPORT/update.log"
     "$SUPPORT/widget-squeeze.log"
     "$SUPPORT/window-stranding.log"

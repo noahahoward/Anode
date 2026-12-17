@@ -131,6 +131,12 @@ public final class Settings {
         /// settings, and whether the web address for developers is on. Reading needs neither.
         public static let localAPIChangesAllowed = "localAPIChangesAllowed"
         public static let localAPIWebEnabled = "localAPIWebEnabled"
+        /// The taskbar (Beta Features): on or off, where the apps sit, and the apps whose icon stays out of the bar.
+        public static let taskbarEnabled = "taskbarEnabled"
+        public static let taskbarKeepWindowsAbove = "taskbarKeepWindowsAbove"
+        public static let taskbarAppsAlignment = "taskbarAppsAlignment"
+        public static let taskbarHiddenApps = "taskbarHiddenApps"
+        public static let taskbarSize = "taskbarSize"
         /// Holding a temperature (Fans tab): whether it drives the fans, and which temperature it follows. The stored name
         /// is new on purpose: 1.34 stored "the drawn curve is on" under the old one, and an update must not start a hold
         /// the person never set up.
@@ -162,6 +168,8 @@ public final class Settings {
     /// ask for is what the policy acts on. The temperature's is set here: the policy takes the maximum as given,
     /// and this file is all that stands between a stored number and it.
     public static let chargeLimitRange: ClosedRange<Int> = ChargePolicy.osLimitRange
+    /// The taskbar's size: the Dock tile size it pins (the bar is that plus the Dock's 20 pt of padding tall, and the icons are a fixed share of the bar).
+    public static let taskbarSizeRange: ClosedRange<Int> = 16...64
     public static let chargeDriftGapRange: ClosedRange<Int> = ChargePolicy.driftGapRange
     public static let chargeMaxTemperatureRange: ClosedRange<Double> = 25...50
     /// Ready By's time of day: minutes after local midnight, so 0 is midnight and 1439 is 23:59.
@@ -321,6 +329,11 @@ public final class Settings {
         /// Both OFF: a program changing the charge limit, or a port opened, is for the owner to ask for.
         static let localAPIChangesAllowed = false
         static let localAPIWebEnabled = false
+        /// OFF: it changes the Dock, so the person turns it on. An update never changes it.
+        static let taskbarEnabled = false
+        static let taskbarKeepWindowsAbove = true
+        static let taskbarAppsAlignment = TaskbarAlignment.left
+        static let taskbarSize = 28
         /// OFF: the curve writes to the fans, so the person turns it on. An update never changes it.
         static let fanCurveEnabled = false
         static let fanCurveStartedFanControl = false
@@ -461,6 +474,11 @@ public final class Settings {
         var memoryWatchPressureWarning: Bool
         var localAPIChangesAllowed: Bool
         var localAPIWebEnabled: Bool
+        var taskbarEnabled: Bool
+        var taskbarKeepWindowsAbove: Bool
+        var taskbarAppsAlignment: TaskbarAlignment
+        var taskbarSize: Int
+        var taskbarHiddenApps: [String]
         var fanCurveEnabled: Bool
         var fanCurveStartedFanControl: Bool
         var fanCurveSensor: FanCurveSensor
@@ -811,6 +829,11 @@ public final class Settings {
         guard let text = d.string(forKey: storageKey(Key.menuBarHiderArrangement)),
               let data = text.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(BarArrangement.self, from: data)
+    }
+
+    private static func readTaskbarAlignment(_ d: UserDefaults) -> TaskbarAlignment {
+        d.string(forKey: storageKey(Key.taskbarAppsAlignment)).flatMap(TaskbarAlignment.init(rawValue:))
+            ?? Default.taskbarAppsAlignment
     }
 
     private static func readHUDCorner(_ d: UserDefaults) -> HUDCorner {
@@ -1405,6 +1428,40 @@ public final class Settings {
         set { writeBool(Key.localAPIWebEnabled, \.localAPIWebEnabled, newValue, Default.localAPIWebEnabled) }
     }
 
+    /// The taskbar is on: the Dock is pinned small under a thin bar (Beta Features, "Taskbar").
+    public var taskbarEnabled: Bool {
+        get { Settings.readBool(defaults, Key.taskbarEnabled, Default.taskbarEnabled) }
+        set { writeBool(Key.taskbarEnabled, \.taskbarEnabled, newValue, Default.taskbarEnabled) }
+    }
+    /// With the bar on the real Dock is hidden, so nothing reserves the strip the bar covers: Anode keeps the front window
+    /// above the bar (shrinks it back when a window manager or the zoom button put it underneath).
+    public var taskbarKeepWindowsAbove: Bool {
+        get { Settings.readBool(defaults, Key.taskbarKeepWindowsAbove, Default.taskbarKeepWindowsAbove) }
+        set { writeBool(Key.taskbarKeepWindowsAbove, \.taskbarKeepWindowsAbove, newValue, Default.taskbarKeepWindowsAbove) }
+    }
+
+    /// How big the taskbar is, as the Dock tile size it pins (16 to 64). The bar's height and its icons follow at a fixed ratio.
+    public var taskbarSize: Int {
+        get { Settings.readInt(defaults, Key.taskbarSize, Default.taskbarSize, Settings.taskbarSizeRange) }
+        set { writeInt(Key.taskbarSize, \.taskbarSize, newValue, Default.taskbarSize, Settings.taskbarSizeRange) }
+    }
+
+    public var taskbarAppsAlignment: TaskbarAlignment {
+        get { Settings.readTaskbarAlignment(defaults) }
+        set {
+            guard newValue != taskbarAppsAlignment else { return }
+            lock.lock(); snapshot.taskbarAppsAlignment = newValue; lock.unlock()
+            defaults.set(newValue.rawValue, forKey: Settings.storageKey(Key.taskbarAppsAlignment))
+            notify(Key.taskbarAppsAlignment)
+        }
+    }
+
+    /// Bundle ids of the apps whose icon is left out of the bar unless the app is in front or the hidden list is unlocked.
+    public var taskbarHiddenApps: [String] {
+        get { Settings.readIDList(defaults, Key.taskbarHiddenApps) }
+        set { writeIDList(newValue, key: Key.taskbarHiddenApps, keyPath: \.taskbarHiddenApps) }
+    }
+
     /// The fan curve drives the fans (Fans tab). Off until the person turns it on; the saved choice is what starts the
     /// curve again after a launch.
     public var fanCurveEnabled: Bool {
@@ -1734,6 +1791,11 @@ public final class Settings {
         if old.memoryWatchPressureWarning != now.memoryWatchPressureWarning { notify(Key.memoryWatchPressureWarning) }
         if old.localAPIChangesAllowed != now.localAPIChangesAllowed { notify(Key.localAPIChangesAllowed) }
         if old.localAPIWebEnabled != now.localAPIWebEnabled { notify(Key.localAPIWebEnabled) }
+        if old.taskbarEnabled != now.taskbarEnabled { notify(Key.taskbarEnabled) }
+        if old.taskbarKeepWindowsAbove != now.taskbarKeepWindowsAbove { notify(Key.taskbarKeepWindowsAbove) }
+        if old.taskbarAppsAlignment != now.taskbarAppsAlignment { notify(Key.taskbarAppsAlignment) }
+        if old.taskbarSize != now.taskbarSize { notify(Key.taskbarSize) }
+        if old.taskbarHiddenApps != now.taskbarHiddenApps { notify(Key.taskbarHiddenApps) }
         if old.fanCurveEnabled != now.fanCurveEnabled { notify(Key.fanCurveEnabled) }
         if old.fanCurveStartedFanControl != now.fanCurveStartedFanControl { notify(Key.fanCurveStartedFanControl) }
         if old.fanCurveSensor != now.fanCurveSensor { notify(Key.fanCurveSensor) }
@@ -2000,6 +2062,11 @@ public final class Settings {
                memoryWatchPressureWarning: readBool(d, Key.memoryWatchPressureWarning, Default.memoryWatchPressureWarning),
                localAPIChangesAllowed: readBool(d, Key.localAPIChangesAllowed, Default.localAPIChangesAllowed),
                localAPIWebEnabled: readBool(d, Key.localAPIWebEnabled, Default.localAPIWebEnabled),
+               taskbarEnabled: readBool(d, Key.taskbarEnabled, Default.taskbarEnabled),
+               taskbarKeepWindowsAbove: readBool(d, Key.taskbarKeepWindowsAbove, Default.taskbarKeepWindowsAbove),
+               taskbarAppsAlignment: readTaskbarAlignment(d),
+               taskbarSize: readInt(d, Key.taskbarSize, Default.taskbarSize, taskbarSizeRange),
+               taskbarHiddenApps: readIDList(d, Key.taskbarHiddenApps),
                fanCurveEnabled: readBool(d, Key.fanCurveEnabled, Default.fanCurveEnabled),
                fanCurveStartedFanControl: readBool(d, Key.fanCurveStartedFanControl, Default.fanCurveStartedFanControl),
                fanCurveSensor: readFanCurveSensor(d),

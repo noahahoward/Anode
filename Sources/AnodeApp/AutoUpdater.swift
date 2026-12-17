@@ -162,7 +162,10 @@ final class AutoUpdater {
             let status = finished.terminationStatus
             DispatchQueue.main.async { self?.finished(status: status, commit: finding.commit) }
         }
+        // build-app.sh quits this Anode and starts the new one: the taskbar leaves the Dock pinned for it to carry on.
+        TaskbarRuntime.updateRelaunchInProgress = true
         do { try process.run() } catch {
+            TaskbarRuntime.updateRelaunchInProgress = false
             return fail("The updater could not be started: \(error.localizedDescription)",
                         commit: finding.commit)
         }
@@ -189,6 +192,7 @@ final class AutoUpdater {
     }
 
     private func finished(status: Int32, commit: String?) {
+        TaskbarRuntime.updateRelaunchInProgress = false
         guard panel != nil, tail != nil else { return }
         if status == 0 {
             // Finished without replacing this process — nothing to wait for.

@@ -1,0 +1,151 @@
+import AppKit
+import PowerKit
+
+/// The bar's window: borderless, never takes focus, on every Space, along the bottom of the main screen. It is hidden while a
+/// full-screen window covers that screen.
+final class TaskbarPanel {
+    let view = TaskbarView(frame: .zero)
+    private var panel: NSPanel?
+    private var ears: [NSPanel] = []
+    private let earViews = [TaskbarEarView(side: .left), TaskbarEarView(side: .right)]
+    private(set) var screen: NSScreen?
+
+    var isVisible: Bool { panel?.isVisible == true }
+    var frame: NSRect? { panel?.frame }
+
+    /// Put the bar along the bottom of the main screen, or take it away while a full-screen window covers that screen. Safe
+    /// to call as often as something changes; it only moves a window that has to move.
+    func refresh(height: CGFloat) {
+        guard let candidate = NSScreen.screens.first else { return hide() }
+        let primaryHeight = candidate.frame.height
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        if ScreenState.showsFullScreenWindow(candidate, primaryHeight: primaryHeight, windowInfo: info) { return hide() }
+        place(TaskbarGeometry.barFrame(screenFrame: candidate.frame, height: height), on: candidate)
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        ears.forEach { $0.orderOut(nil) }
+        screen = nil
+    }
+
+    func close() {
+        ears.forEach { $0.orderOut(nil); $0.contentView = nil }
+        ears = []
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel = nil
+        screen = nil
+    }
+
+    func update(zones: TaskbarZones, alignment: TaskbarAlignment) {
+        view.zones = zones
+        view.alignment = alignment
+    }
+
+    private func place(_ bar: CGRect, on target: NSScreen) {
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        screen = target
+        // A private property: asked only of a screen that has it, since a key that is not there raises.
+        let reported = target.responds(to: Selector(("_cornerRadius"))) ? (target.value(forKey: "_cornerRadius") as? NSNumber) : nil
+        view.cornerRadius = TaskbarGeometry.cornerRadius(reported: reported.map { CGFloat(truncating: $0) })
+        if panel.frame != bar { panel.setFrame(bar, display: true) }
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        placeEars(bar: bar, radius: view.cornerRadius)
+    }
+
+    /// The window above the bar has rounded bottom corners, which leave a wedge of what is behind at each screen edge. Two small
+    /// panels fill those wedges with the bar's colour, so the bar and the window above read as one shape. They take no clicks.
+    private func placeEars(bar: CGRect, radius: CGFloat) {
+        if ears.isEmpty {
+            ears = earViews.map { ear in
+                let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                p.level = .dock
+                p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+                p.isOpaque = false
+                p.backgroundColor = .clear
+                p.hasShadow = false
+                p.hidesOnDeactivate = false
+                p.canHide = false
+                p.ignoresMouseEvents = true
+                p.isReleasedWhenClosed = false
+                p.contentView = ear
+                return p
+            }
+        }
+        for (panel, ear) in zip(ears, earViews) {
+            ear.radius = radius
+            let size = ear.size
+            let x = ear.side == .left ? bar.minX : bar.maxX - size.width
+            let frame = CGRect(x: x, y: bar.maxY, width: size.width, height: size.height)
+            if panel.frame != frame { panel.setFrame(frame, display: true) }
+            if !panel.isVisible { panel.orderFrontRegardless() }
+        }
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // At the Dock's own level (20): below the screenshot thumbnail, menus and other floating system windows, above app windows.
+        panel.level = .dock
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        // Black behind the view, so the two bottom corners it leaves out look like the display's own rounded corners.
+        panel.isOpaque = true
+        panel.backgroundColor = .black
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.canHide = false   // showing it must not un-hide Anode (see `ClipboardPanel`)
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        return panel
+    }
+}
+
+/// One of the two wedges beside the bar's top corners: what the window above's rounded corner leaves at the screen's edge,
+/// filled with the bar's colour. The window's corner is the shape `TaskbarCorner` measured, seen from the other side.
+final class TaskbarEarView: NSView {
+    enum Side { case left, right }
+    let side: Side
+    var radius: CGFloat = TaskbarGeometry.fallbackScreenCornerRadius { didSet { if radius != oldValue { needsDisplay = true } } }
+
+    init(side: Side) {
+        self.side = side
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var scale: CGFloat { radius / TaskbarCorner.referenceRadius }
+    /// The room the wedge needs: as deep as the corner cuts, as tall as the curve reaches.
+    var size: CGSize { CGSize(width: ceil(TaskbarCorner.depth * scale) + 1, height: ceil(TaskbarCorner.extent * scale)) }
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let w = bounds.width
+        // y up from the bar's top edge; the window's corner is cut `p.x` in from its side at height `p.y`.
+        let path = NSBezierPath()
+        for (i, p) in TaskbarCorner.points(scale: scale).enumerated() {
+            let point = NSPoint(x: side == .left ? p.x : w - p.x, y: p.y)
+            if i == 0 { path.move(to: NSPoint(x: side == .left ? 0 : w, y: 0)) }
+            path.line(to: point)
+        }
+        path.line(to: NSPoint(x: side == .left ? 0 : w, y: size.height))
+        path.close()
+        NSColor.windowBackgroundColor.setFill()
+        path.fill()
+        // The bar's rim goes on up the screen's edge, the same hairline as the bar's (the clip leaves the inner half of the
+        // stroke). The curve itself is not stroked: the window above draws its own rim there, and a second line a pixel off it
+        // looks like a doubled edge.
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        let rim = NSBezierPath()
+        rim.move(to: NSPoint(x: side == .left ? 0 : w, y: 0))
+        rim.line(to: NSPoint(x: side == .left ? 0 : w, y: size.height))
+        rim.lineWidth = 2
+        NSColor.white.withAlphaComponent(0.10).setStroke()
+        rim.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}

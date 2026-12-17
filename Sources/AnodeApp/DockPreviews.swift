@@ -170,8 +170,20 @@ final class DockHold {
     /// Is the Dock's icon strip (its list, from accessibility) showing on any screen? In the
     /// window server's coordinates, where a hidden Dock's list sits below, or beside, the screen.
     static func dockStripOnScreen(tolerance: CGFloat = 6) -> Bool {
+        guard let strip = dockStripFrame() else { return false }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        return NSScreen.screens.contains { s in
+            let frame = ScreenState.cgFrame(of: s, primaryHeight: primaryHeight)
+            let overlap = frame.intersection(strip)
+            return !overlap.isNull && overlap.width > tolerance && overlap.height > tolerance
+        }
+    }
+
+    /// The Dock's icon list as a rectangle in the window server's coordinates (top-left origin), or nil when it cannot be
+    /// read. A hidden Dock's list sits just outside the screen.
+    static func dockStripFrame() -> CGRect? {
         guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
-        else { return false }
+        else { return nil }
         let app = AXUIElementCreateApplication(dock.processIdentifier)
         var children: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXChildrenAttribute as CFString, &children) == .success,
@@ -179,21 +191,15 @@ final class DockHold {
                   var role: CFTypeRef?
                   AXUIElementCopyAttributeValue($0, kAXRoleAttribute as CFString, &role)
                   return (role as? String) == kAXListRole
-              }) else { return false }
+              }) else { return nil }
         var position: CFTypeRef?, size: CFTypeRef?
         AXUIElementCopyAttributeValue(list, kAXPositionAttribute as CFString, &position)
         AXUIElementCopyAttributeValue(list, kAXSizeAttribute as CFString, &size)
         var origin = CGPoint.zero, extent = CGSize.zero
         guard let position, let size,
               AXValueGetValue(position as! AXValue, .cgPoint, &origin),
-              AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return false }
-        let strip = CGRect(origin: origin, size: extent)
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        return NSScreen.screens.contains { s in
-            let frame = ScreenState.cgFrame(of: s, primaryHeight: primaryHeight)
-            let overlap = frame.intersection(strip)
-            return !overlap.isNull && overlap.width > tolerance && overlap.height > tolerance
-        }
+              AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+        return CGRect(origin: origin, size: extent)
     }
 
     /// Do `action` once the Dock is really gone. With no hold in force there is nothing to wait
@@ -559,6 +565,9 @@ final class DockPreviews {
     // ── Hover ───────────────────────────────────────────────────────────────
 
     fileprivate func selectionChanged() {
+        // With the taskbar on, the bar tells which app the pointer is on (`showFromBar`); the real Dock under it must not open
+        // a second panel for the same hover.
+        if TaskbarRuntime.current?.isRunning == true { return }
         eventsSinceAttach += 1
         if eventsSinceAttach == 1 { Self.log("first hover event since attaching") }
         // Which app, NOT whether the pointer is on its icon yet. With an auto-hiding Dock this
@@ -658,6 +667,36 @@ final class DockPreviews {
         startTracking()
     }
 
+    // ── The taskbar's entry ─────────────────────────────────────────────────
+
+    /// The taskbar is drawn over the Dock, so the Dock never sees the pointer and never reports a hover: the bar says which
+    /// app the pointer is on instead. The same wait, the same panel, the same closing as for the real Dock. With the
+    /// previews off nothing opens. The Dock is hidden while the bar is on and must stay hidden, so nothing holds it up.
+    func showFromBar(pid: pid_t, iconInWindowServer: CGRect) {
+        guard settings.dockPreviewsEnabled else { return }
+        let hover = Hover(pid: pid, icon: iconInWindowServer)
+        guard hover.pid != shown?.pid else { return }
+        if hover.pid == pending?.pid, showTimer?.isValid == true { return }
+        if shown != nil, !aimingAtPanel() { hide() }
+        pending = hover
+        showTimer?.invalidate()
+        showTimer = Timer.scheduledTimer(withTimeInterval: Self.hoverDelay, repeats: false) { [weak self] _ in
+            guard let self, let pending = self.pending, pending == hover else { return }
+            guard self.pointerIsOn(pending.icon) else { return }
+            if self.shown != nil { self.hide() }
+            self.show(pending)
+        }
+    }
+
+    /// The pointer left the bar's icon: a wait that has not finished is dropped. An open panel is left to its own tracking,
+    /// which gives the pointer time to reach it.
+    func hideFromBar() {
+        guard shown == nil else { return }
+        pending = nil
+        showTimer?.invalidate()
+        showTimer = nil
+    }
+
     /// A preview of one window is a picture of what the app already shows, and a hover that opens
     /// something on every icon is noise, so the panel opens only for an app with two or more
     /// windows (minimized and hidden ones count: they are what a preview is for). Pure, for tests.
@@ -725,8 +764,15 @@ final class DockPreviews {
             if shown.icon.insetBy(dx: -Self.slack, dy: -Self.slack).contains(pointer) {
                 rushHoldUntil = Date().addingTimeInterval(Self.rushHoldSeconds)
             }
-            dockHold.hold()
+            holdDock()
         }
+    }
+
+    /// With the taskbar on, the real Dock is hidden by auto-hide on purpose and nothing may switch auto-hide off: that would
+    /// bring the native Dock up in front of the preview.
+    private func holdDock() {
+        guard TaskbarRuntime.current?.isRunning != true else { return }
+        dockHold.hold()
     }
 
     /// Should the Dock be held up with the pointer here? Yes in the panel and on the way to it, and
@@ -764,7 +810,7 @@ final class DockPreviews {
         // the moment it is back on the icon.
         if settings.dockPreviewsHoldDock {
             let onIcon = shown.icon.insetBy(dx: -Self.slack, dy: -Self.slack).contains(pointer)
-            if inside && !onIcon { dockHold.hold() } else if onIcon && Date() >= rushHoldUntil { dockHold.releaseNow() }
+            if inside && !onIcon { holdDock() } else if onIcon && Date() >= rushHoldUntil { dockHold.releaseNow() }
         }
         if inside {
             outsideSince = nil

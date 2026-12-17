@@ -103,13 +103,16 @@ enum WindowGeometry {
     /// is part of the user's layout and `visibleFrame` is right.
     ///
     /// `screenFrame` and `visibleFrame` are AppKit's (origin bottom-left); `primaryHeight` flips them.
+    ///
+    /// `bottomReserved` is a strip along the bottom edge something of Anode's own covers (the taskbar) that the Dock no
+    /// longer reserves: windows are placed above it.
     static func usableArea(screenFrame: CGRect, visibleFrame: CGRect, userAutoHidesDock: Bool,
-                           primaryHeight: CGFloat) -> CGRect {
+                           primaryHeight: CGFloat, bottomReserved: CGFloat = 0) -> CGRect {
         let area: CGRect
         if userAutoHidesDock {
             let menuBar = max(0, screenFrame.maxY - visibleFrame.maxY)
-            area = CGRect(x: screenFrame.minX, y: screenFrame.minY, width: screenFrame.width,
-                          height: screenFrame.height - menuBar)
+            area = CGRect(x: screenFrame.minX, y: screenFrame.minY + bottomReserved, width: screenFrame.width,
+                          height: screenFrame.height - menuBar - bottomReserved)
         } else {
             area = visibleFrame
         }
@@ -381,9 +384,11 @@ final class WindowSnapper {
     static func usableAreas() -> [CGRect] {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let autoHide = DockIntent.userAutoHidesDock()
-        return NSScreen.screens.map {
-            WindowGeometry.usableArea(screenFrame: $0.frame, visibleFrame: $0.visibleFrame,
-                                      userAutoHidesDock: autoHide, primaryHeight: primaryHeight)
+        let reserved = TaskbarRuntime.reservedBottomHeight
+        return NSScreen.screens.enumerated().map { index, screen in
+            WindowGeometry.usableArea(screenFrame: screen.frame, visibleFrame: screen.visibleFrame,
+                                      userAutoHidesDock: autoHide, primaryHeight: primaryHeight,
+                                      bottomReserved: index == 0 ? reserved : 0)
         }
     }
 

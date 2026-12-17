@@ -208,7 +208,7 @@ public enum Uninstall {
             plan.data = ["\(support)/history.sqlite", "\(support)/history.sqlite-wal",
                          "\(support)/history.sqlite-shm", "\(support)/discharge-trend.json",
                          "\(support)/lifetime-drain.json",
-                         "\(support)/dock-previews.log", "\(support)/update.log",
+                         "\(support)/dock-previews.log", "\(support)/taskbar.log", "\(support)/update.log",
                          "\(support)/widget-squeeze.log", "\(support)/window-stranding.log"]
                 .filter(exists)
             // The directory itself, last, with whatever else a version of the app

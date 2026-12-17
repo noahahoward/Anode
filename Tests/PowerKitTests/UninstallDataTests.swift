@@ -8,7 +8,7 @@ final class UninstallDataTests: XCTestCase {
 
     private let dataFiles = ["history.sqlite", "history.sqlite-wal", "history.sqlite-shm",
                              "discharge-trend.json", "lifetime-drain.json",
-                             "dock-previews.log", "update.log", "widget-squeeze.log",
+                             "dock-previews.log", "taskbar.log", "update.log", "widget-squeeze.log",
                              "window-stranding.log"]
 
     func testTheAppsPlanRemovesEveryDataFile() {

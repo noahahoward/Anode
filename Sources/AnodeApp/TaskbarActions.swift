@@ -1,0 +1,93 @@
+import AppKit
+import PowerKit
+
+protocol SearchOpener { func open() }
+protocol TrashRecycler { func recycle(_ urls: [URL]) -> Bool }
+
+/// What a click or a drop on the bar does, with the system parts behind protocols and closures so it is tested with fakes.
+final class TaskbarActions {
+    private let search: SearchOpener
+    private let trash: TrashRecycler
+    private let openWith: ([URL], URL) -> Void
+
+    init(search: SearchOpener = LiveSearchOpener(), trash: TrashRecycler = LiveTrashRecycler(),
+         openWith: @escaping ([URL], URL) -> Void = TaskbarActions.liveOpenWith) {
+        self.search = search
+        self.trash = trash
+        self.openWith = openWith
+    }
+
+    func searchPressed() { search.open() }
+
+    /// Files dropped on `item`: on the Trash they are moved to it; on an app they are opened with it. Anywhere else, not
+    /// taken.
+    func drop(_ urls: [URL], on item: TaskbarItem?) -> Bool {
+        guard let item, !urls.isEmpty else { return false }
+        switch item.kind {
+        case .trash: return trash.recycle(urls)
+        case .app:
+            guard let app = item.url else { return false }
+            openWith(urls, app)
+            return true
+        default: return false
+        }
+    }
+
+    static func liveOpenWith(_ urls: [URL], _ app: URL) {
+        NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
+
+/// Presses the person's own Spotlight shortcut, as typed: the system's search has no app to open or call.
+final class LiveSearchOpener: SearchOpener {
+    func open() {
+        let defaults = UserDefaults(suiteName: "com.apple.symbolichotkeys")
+        let table = defaults?.dictionary(forKey: "AppleSymbolicHotKeys")
+        guard let key = SearchHotKey.resolve(table) else {
+            FeatureLog.append("taskbar.log", "search: the Spotlight shortcuts are both switched off")
+            return
+        }
+        let flags = CGEventFlags(rawValue: key.modifiers)
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: key.keyCode, keyDown: down)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+}
+
+final class LiveTrashRecycler: TrashRecycler {
+    func recycle(_ urls: [URL]) -> Bool {
+        NSWorkspace.shared.recycle(urls) { _, error in
+            if let error { FeatureLog.append("taskbar.log", "recycle failed: \(error.localizedDescription)") }
+        }
+        return true
+    }
+}
+
+/// Facts read from the system for the bar.
+enum TaskbarSystem {
+    /// Is the Trash holding anything? Its size, not its listing (listing it needs a permission).
+    static func trashIsFull() -> Bool {
+        let path = (NSHomeDirectory() as NSString).appendingPathComponent(".Trash")
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber else { return false }
+        return TaskbarTrash.isFull(directorySize: size.int64Value)
+    }
+
+    /// The icon of the app that owns each minimized window the Dock lists: those items have no URL, only the window's title,
+    /// so the title is matched against the window list (one query for all).
+    static func minimizedIcons(for items: [TaskbarItem]) -> [String: NSImage] {
+        let wanted = Set(items.filter { $0.kind == .minimizedWindow }.map(\.title))
+        guard !wanted.isEmpty else { return [:] }
+        let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var out: [String: NSImage] = [:]
+        for entry in info {
+            guard let title = entry[kCGWindowName as String] as? String, wanted.contains(title), out[title] == nil,
+                  let pid = entry[kCGWindowOwnerPID as String] as? Int32,
+                  let icon = NSRunningApplication(processIdentifier: pid)?.icon else { continue }
+            out[title] = icon
+        }
+        return out
+    }
+}

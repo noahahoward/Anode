@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     var menuBarBackdrop: MenuBarBackdrop?
     var windowSwitcher: WindowSwitcher?
     var dockPreviews: DockPreviews?
+    var taskbar: TaskbarRuntime?
     var desktopSwitcher: DesktopSwitcher?
     var lidGlass: LidGlass?
     var keepAwake: KeepAwakeController?
@@ -378,6 +379,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         menuBarBackdrop = MenuBarBackdrop(appearanceButton: { [weak self] in self?.widgets?.appearanceButton })
         windowSwitcher = WindowSwitcher()
         dockPreviews = DockPreviews()
+        // The taskbar follows its setting from here on (nil in the sandboxed test copy, which never touches the Dock).
+        taskbar = TaskbarRuntime.live(settings: .shared, previews: { [weak self] in self?.dockPreviews })
+        TaskbarRuntime.current = taskbar
+        taskbar?.launch()
         desktopSwitcher = DesktopSwitcher()
         lidGlass = LidGlass()
         LidGlass.current = lidGlass
@@ -3067,6 +3072,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     /// which is exactly why the release cannot live only here.
     func applicationWillTerminate(_ note: Notification) {
         localAPI?.stop()   // the socket file goes with it
+        // The Dock is put back as it was (unless this quit is the updater relaunching Anode, which carries on at launch).
+        taskbar?.shutdown()
         // First, before the rest of the app tears down: a mode that is on has other apps stopped and the screen held down,
         // and they are continued and put back before anything below runs (the helper link goes below).
         ultraLowPower?.shutdown()
@@ -3422,6 +3429,10 @@ UltraWatchdog.runIfRequested(CommandLine.arguments)
 // macOS's own charge settings back if Anode ended without quitting, and exits. Nothing below runs in it.
 ChargeWatchdog.runIfRequested(CommandLine.arguments)
 
+// The taskbar's watchdog is this same program started with `--taskbar-watchdog`: it waits for Anode to end and puts the
+// person's own Dock settings back if Anode ended without quitting. Nothing below runs in it.
+TaskbarWatchdog.runIfRequested(CommandLine.arguments)
+
 // A worker of Hard Drain is this same program started with `--hard-drain-worker`: it keeps one core busy at the
 // lowest priority until Anode ends it. Nothing below runs in it.
 HardDrainWorker.runIfRequested(CommandLine.arguments)
@@ -3435,6 +3446,8 @@ let chargeRecords = ChargeRecords.live()
 if CommandLine.arguments.contains(ChargeController.restoreArgument) {
     // The sandboxed test copy has switched nothing on, and what is on this Mac is the person's own Anode's.
     if AppSandbox.isOn { exit(0) }
+    // The taskbar's pinned Dock goes back too, if a run left it pinned.
+    TaskbarRuntime.restoreForUninstall()
     exit(ChargeController.restoreForUninstallOutcome(settings: .shared, records: chargeRecords,
                                                      helper: ChargeHelperAdapter()).exitCode)
 }

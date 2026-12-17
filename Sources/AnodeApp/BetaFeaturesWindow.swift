@@ -57,6 +57,7 @@ final class BetaFeaturesWindowController: NSWindowController {
                                 settings: Settings = .shared) -> [BetaFeature] {
         var list: [BetaFeature] = [BackdropFeature(settings: settings), WindowSwitcherFeature(settings: settings),
                                    DesktopSwitcherFeature(settings: settings), DockPreviewFeature(settings: settings),
+                                   TaskbarFeature(settings: settings),
                                    WindowActionsFeature(settings: settings), WindowGroupsFeature(settings: settings)]
         if hasLidSensor { list.append(LidGlassFeature(settings: settings)) }
         list += [KeepAwakeFeature(settings: settings), KeyboardCleanerFeature(settings: settings),
