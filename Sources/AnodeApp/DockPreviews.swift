@@ -962,7 +962,9 @@ final class DockPreviewPanel {
         return CGRect(origin: origin, size: size)
     }
 
-    func present(_ windows: [SwitchableWindow], iconInWindowServer icon: CGRect, edge: DockEdge) {
+    func present(_ windows: [SwitchableWindow], iconInWindowServer icon: CGRect, edge dockEdge: DockEdge) {
+        // With the Dock replica on, the previews are always centred above the tile, whichever side the Dock is on.
+        let edge: DockEdge = TaskbarRuntime.current?.isRunning == true ? .bottom : dockEdge
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let iconRect = CGRect(x: icon.minX, y: primaryHeight - icon.maxY, width: icon.width, height: icon.height)
         let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: iconRect.midX, y: iconRect.midY)) }
