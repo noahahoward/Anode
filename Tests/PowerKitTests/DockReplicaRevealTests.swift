@@ -90,4 +90,16 @@ final class DockReplicaRevealTests: XCTestCase {
         XCTAssertTrue(plan.isShown)
         XCTAssertEqual(plan.fraction(now: at(2)), 1, accuracy: 1e-9)
     }
+
+    /// Moving from the screen's edge straight up to a tile crosses the gap between the edge and the shelf: that gap is the Dock too.
+    func testTheGapBetweenTheEdgeAndTheShelfIsStillTheDock() {
+        let screen = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+        let shelf = CGRect(x: 100, y: 5, width: 1600, height: 108)
+        let area = DockReplicaRevealPlan.dockArea(shelf: shelf, screen: screen, edge: .bottom)
+        for y in stride(from: 0.0, through: 112.0, by: 0.5) { XCTAssertTrue(area.contains(CGPoint(x: 900, y: y)), "y=\(y)") }
+        XCTAssertFalse(area.contains(CGPoint(x: 900, y: 140)))
+        XCTAssertFalse(area.contains(CGPoint(x: 50, y: 2)), "beside the shelf is not the Dock")
+        let side = DockReplicaRevealPlan.dockArea(shelf: CGRect(x: 1687, y: 100, width: 108, height: 900), screen: screen, edge: .right)
+        for x in stride(from: 1687.0, through: 1799.5, by: 0.5) { XCTAssertTrue(side.contains(CGPoint(x: x, y: 500)), "x=\(x)") }
+    }
 }

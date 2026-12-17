@@ -133,6 +133,7 @@ final class DockReplicaPanel: TaskbarDisplay {
         if panel.frame != frame { panel.setFrame(frame, display: false) }
         if fraction < 1 { label.hide() }
         applyVisibility()
+        if #available(macOS 26, *), fraction < 1, let glass = effect as? DockGlassView { glass.retune() }
     }
 
     /// Fully slid away, the panel sits just past its screen's edge, which another display may be showing: it is made invisible
@@ -140,7 +141,9 @@ final class DockReplicaPanel: TaskbarDisplay {
     private func applyVisibility() {
         guard let panel else { return }
         let gone = slide <= 0
-        panel.alphaValue = gone ? 0 : 1
+        // Only another display can show a panel parked past this one's edge; with one display the alpha stays 1, because the
+        // system rebuilds the glass (to its own frosted default) when a window's alpha returns from 0.
+        panel.alphaValue = gone && NSScreen.screens.count > 1 ? 0 : 1
         panel.ignoresMouseEvents = gone
     }
 
@@ -216,6 +219,14 @@ final class DockReplicaPanel: TaskbarDisplay {
         render(result, bounds: result.shelf)
     }
 
+    static func rimFrame(shelf: CGRect, orientation: DockOrientation) -> CGRect {
+        switch orientation {
+        case .bottom: return CGRect(x: shelf.minX, y: shelf.minY, width: shelf.width, height: shelf.height + 1)
+        case .left: return CGRect(x: shelf.minX, y: shelf.minY, width: shelf.width + 1, height: shelf.height)
+        case .right: return CGRect(x: shelf.minX - 1, y: shelf.minY, width: shelf.width + 1, height: shelf.height)
+        }
+    }
+
     private func menuBarInset(_ screen: NSScreen) -> CGFloat { screen.frame.maxY - screen.visibleFrame.maxY }
 
     /// Put `result` on screen: the panel covers `bounds`, the material fills the shelf inside it, and the slots are in the view's own
@@ -232,7 +243,9 @@ final class DockReplicaPanel: TaskbarDisplay {
         let shelf = result.shelf.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
         if effect.frame != shelf { effect.frame = shelf }
         Self.setCorner(effect, radius: DockReplicaMetrics.cornerReach(thickness: shelf.height) / 1.25)
-        rim.frame = shelf
+        // The glass's lit edge sits 1 pt past the view's frame on the side that faces the screen (measured: its top row is 1 pt
+        // above the frame's top on a bottom Dock), so the rim reaches out there to stay on it.
+        rim.frame = DockReplicaPanel.rimFrame(shelf: shelf, orientation: preferences.orientation)
         rim.cornerRadius = DockReplicaMetrics.cornerReach(thickness: shelf.height) / 1.25
         rim.isHidden = !(effect is DockGlassRimHost)
         view.tile = result.tile
@@ -363,7 +376,9 @@ final class DockLabelPanel {
         self.panel = panel
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         view.frame = NSRect(origin: .zero, size: frame.size)
-        view.needsDisplay = true
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        view.subviews.forEach { $0.needsDisplay = true }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
@@ -387,12 +402,27 @@ final class DockLabelPanel {
 }
 
 private final class DockLabelView: NSView {
-    var text = ""
-    var subtitle: String?
+    var text = "" { didSet { caption.needsDisplay = true } }
+    var subtitle: String? { didSet { caption.needsDisplay = true } }
     var arrowX: CGFloat = 0
     var hasArrow = true
-    private let font = NSFont.systemFont(ofSize: 13)
-    private let subtitleFont = NSFont.systemFont(ofSize: 12)
+    fileprivate let font = NSFont.systemFont(ofSize: 14, weight: .light)
+    fileprivate let subtitleFont = NSFont.systemFont(ofSize: 12, weight: .light)
+    private var glass: NSView?
+    private let caption = DockLabelCaption()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        caption.owner = self
+        if #available(macOS 26, *) {
+            let g = DockGlassView(look: .label)
+            glass = g
+            addSubview(g)
+        }
+        addSubview(caption)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override var isOpaque: Bool { false }
     var textWidth: CGFloat {
@@ -401,30 +431,64 @@ private final class DockLabelView: NSView {
         return ceil(max(name, sub))
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let height = subtitle == nil ? DockReplicaItems.labelHeight : DockReplicaItems.labelHeightWithSubtitle
-        let capsule = NSRect(x: 0, y: hasArrow ? DockReplicaItems.arrowHeight : 0, width: bounds.width, height: height)
-        let radius = min(capsule.height / 2, 14)
-        let path = NSBezierPath(roundedRect: capsule, xRadius: radius, yRadius: radius)
-        let half = DockReplicaItems.arrowWidth / 2
-        let x = min(max(arrowX, half + capsule.height / 2), bounds.width - half - capsule.height / 2)
+    /// The capsule (with the arrow below it, on a bottom Dock's label) as one outline.
+    fileprivate func outline() -> CGPath {
+        let capsule = capsuleRect
+        let radius = capsule.height / 2
+        let path = CGMutablePath()
+        path.addRoundedRect(in: capsule, cornerWidth: radius, cornerHeight: radius)
         if hasArrow {
-            path.move(to: NSPoint(x: x - half, y: capsule.minY))
-            path.line(to: NSPoint(x: arrowX, y: 0))
-            path.line(to: NSPoint(x: x + half, y: capsule.minY))
-            path.close()
+            let half = DockReplicaItems.arrowWidth / 2
+            let x = min(max(arrowX, half + capsule.height / 2), bounds.width - half - capsule.height / 2)
+            path.move(to: CGPoint(x: x - half, y: capsule.minY))
+            path.addLine(to: CGPoint(x: arrowX, y: 0))
+            path.addLine(to: CGPoint(x: x + half, y: capsule.minY))
+            path.closeSubpath()
         }
-        NSColor(white: 0.13, alpha: 0.94).setFill()
-        path.fill()
-        NSColor.white.withAlphaComponent(0.2).setStroke()
-        path.lineWidth = 1
-        path.stroke()
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
-        let s = NSAttributedString(string: text, attributes: attrs)
-        if let subtitle {
+        return path
+    }
+
+    fileprivate var capsuleRect: NSRect {
+        let height = subtitle == nil ? DockReplicaItems.labelHeight : DockReplicaItems.labelHeightWithSubtitle
+        return NSRect(x: 0, y: hasArrow ? DockReplicaItems.arrowHeight : 0, width: bounds.width, height: height)
+    }
+
+    override func layout() {
+        super.layout()
+        caption.frame = bounds
+        glass?.frame = bounds
+        if #available(macOS 26, *), let g = glass as? DockGlassView { g.setShape(outline()) }
+    }
+
+    /// Before macOS 26 there is no glass: a dark capsule.
+    fileprivate var hasGlass: Bool { glass != nil }
+}
+
+/// The label's words, over the glass.
+private final class DockLabelCaption: NSView {
+    weak var owner: DockLabelView?
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let owner else { return }
+        let capsule = owner.capsuleRect
+        if !owner.hasGlass {
+            if let context = NSGraphicsContext.current?.cgContext {
+                context.addPath(owner.outline())
+                context.setFillColor(NSColor(white: 0.13, alpha: 0.94).cgColor)
+                context.fillPath()
+                context.addPath(owner.outline())
+                context.setStrokeColor(NSColor.white.withAlphaComponent(0.2).cgColor)
+                context.setLineWidth(1)
+                context.strokePath()
+            }
+        }
+        let s = NSAttributedString(string: owner.text, attributes: [.font: owner.font, .foregroundColor: NSColor.white])
+        if let subtitle = owner.subtitle {
             // Two lines: the name, and under it, dimmer, what the app is doing.
             s.draw(at: NSPoint(x: capsule.midX - s.size().width / 2, y: capsule.midY + 1))
-            let sub = NSAttributedString(string: subtitle, attributes: [.font: subtitleFont,
+            let sub = NSAttributedString(string: subtitle, attributes: [.font: owner.subtitleFont,
                                                                          .foregroundColor: NSColor.white.withAlphaComponent(0.6)])
             sub.draw(at: NSPoint(x: capsule.midX - sub.size().width / 2, y: capsule.midY - sub.size().height - 1))
         } else {

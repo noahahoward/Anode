@@ -10,19 +10,42 @@ import AppKit
 /// changed and the shelf is the system's regular glass.
 @available(macOS 26, *)
 final class DockGlassView: NSGlassEffectView, DockGlassRimHost {
-    private static let tuned: [(String, Double)] = [
-        ("inputBlurRadius", 0),
-        ("inputFaceColorMatrixBlack", 0.055),
-        ("inputFaceColorMatrixWhite", 0.88),
-        ("inputFaceColorMatrixMaxLuma", 0.765),
-        ("inputFaceColorMatrixMaxLumaSDR", 0.765),
-        ("inputFaceColorMatrixSaturation", 1.2),
-    ]
+    /// Which of the Dock's two glass surfaces this is: the shelf, or the hover label's capsule (lighter at the dark end: the
+    /// real label reads 41 over black and 194 over white, the shelf 13 and 190).
+    enum Look {
+        case shelf, label
+        var inputs: [(String, Double)] {
+            switch self {
+            case .shelf:
+                return [("inputBlurRadius", 0), ("inputFaceColorMatrixBlack", 0.055), ("inputFaceColorMatrixWhite", 0.88),
+                        ("inputFaceColorMatrixMaxLuma", 0.765), ("inputFaceColorMatrixMaxLumaSDR", 0.765),
+                        ("inputFaceColorMatrixSaturation", 1.2)]
+            case .label:
+                return [("inputBlurRadius", 0), ("inputFaceColorMatrixBlack", 0.15), ("inputFaceColorMatrixWhite", 0.9),
+                        ("inputFaceColorMatrixMaxLuma", 0.78), ("inputFaceColorMatrixMaxLumaSDR", 0.78),
+                        ("inputFaceColorMatrixSaturation", 1.2)]
+            }
+        }
+        var defaultsKey: String { self == .shelf ? "dockGlassTuning" : "dockLabelGlassTuning" }
+    }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    private let look: Look
+
+    init(look: Look = .shelf) {
+        self.look = look
+        super.init(frame: .zero)
         style = .regular
     }
+
+    /// The glass takes the shape of `path` (in the view's own coordinates) instead of a rounded rectangle.
+    func setShape(_ path: CGPath) {
+        let selector = NSSelectorFromString("_setPath:")
+        if responds(to: selector) { perform(selector, with: path) }
+    }
+
+    /// Applies the look now rather than at the next check: the system restores its own values whenever it rebuilds the glass
+    /// layers, which it does as a window comes back (the slide-in), and until then the shelf would show as plain frosted glass.
+    func retune() { tuneNow() }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -57,29 +80,29 @@ final class DockGlassView: NSGlassEffectView, DockGlassRimHost {
         guard window != nil, let layer = layer else { timer?.invalidate(); timer = nil; return }
         // Measured in the dark appearance only; the light one keeps the system's own look.
         guard effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else { return }
-        let count = Self.tune(layer)
+        let count = Self.tune(layer, look: look)
         if count > 0 { FeatureLog.append("run.log", "dock glass: tuned \(count) glass filter(s)") }
     }
 
     /// Returns how many glass filters were changed.
     @discardableResult
-    private static func tune(_ layer: CALayer) -> Int {
+    private static func tune(_ layer: CALayer, look: Look) -> Int {
         var changed = 0
         if let filters = layer.filters, let index = filters.firstIndex(where: { isGlassBackground($0) }),
-           let old = filters[index] as? NSObject, !alreadyTuned(old) {
+           let old = filters[index] as? NSObject, !alreadyTuned(old, look: look) {
             guard let cls = NSClassFromString("CAFilter") as? NSObject.Type,
                   let fresh = cls.perform(NSSelectorFromString("filterWithType:"), with: "glassBackground")?
                       .takeUnretainedValue() as? NSObject else { return 0 }
             for key in (old.value(forKey: "inputKeys") as? [String]) ?? [] {
                 if let value = old.value(forKey: key) { fresh.setValue(value, forKey: key) }
             }
-            for (key, value) in values() { fresh.setValue(value, forKey: key) }
+            for (key, value) in values(look) { fresh.setValue(value, forKey: key) }
             var copy = filters
             copy[index] = fresh
             layer.filters = copy
             changed += 1
         }
-        for sub in layer.sublayers ?? [] { changed += tune(sub) }
+        for sub in layer.sublayers ?? [] { changed += tune(sub, look: look) }
         return changed
     }
 
@@ -87,8 +110,8 @@ final class DockGlassView: NSGlassEffectView, DockGlassRimHost {
         ((filter as? NSObject)?.value(forKey: "type") as? String) == "glassBackground"
     }
 
-    private static func alreadyTuned(_ filter: NSObject) -> Bool {
-        values().allSatisfy { key, value in
+    private static func alreadyTuned(_ filter: NSObject, look: Look) -> Bool {
+        values(look).allSatisfy { key, value in
             guard let now = (filter.value(forKey: key) as? NSNumber)?.doubleValue else { return false }
             return abs(now - value) < 1e-6
         }
@@ -96,9 +119,10 @@ final class DockGlassView: NSGlassEffectView, DockGlassRimHost {
 
     /// The tuned inputs, with any a measuring session sets in the `dockGlassTuning` default (input name without the `input`
     /// prefix, number) laid over them: lets the look be adjusted against the real Dock without a rebuild.
-    private static func values() -> [(String, Double)] {
-        var out = tuned
-        let extra = UserDefaults(suiteName: "dev.anode.app")?.dictionary(forKey: "dockGlassTuning") ?? [:]
+    private static func values(_ look: Look) -> [(String, Double)] {
+        var out = look.inputs
+        CFPreferencesAppSynchronize("dev.anode.app" as CFString)
+        let extra = CFPreferencesCopyAppValue(look.defaultsKey as CFString, "dev.anode.app" as CFString) as? [String: Any] ?? [:]
         for (key, value) in extra {
             guard let number = (value as? NSNumber)?.doubleValue else { continue }
             let full = "input" + key

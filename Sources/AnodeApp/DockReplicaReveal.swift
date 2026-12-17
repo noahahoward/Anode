@@ -61,7 +61,9 @@ final class DockReplicaReveal {
             case .right: atEdge = mouse.x >= screen.maxX - 1.5 && mouse.y >= screen.minY && mouse.y <= screen.maxY
             }
         }
-        if let shelf = shownFrame() { onShelf = shelf.insetBy(dx: -2, dy: -2).contains(mouse) }
+        if let shelf = shownFrame(), let screen = screenFrame() {
+            onShelf = DockReplicaRevealPlan.dockArea(shelf: shelf, screen: screen, edge: edge()).contains(mouse)
+        }
         plan.update(pointerAtEdge: atEdge, pointerOnShelf: onShelf, held: held(), now: now)
         onFraction(plan.fraction(now: now))
         scheduleFollowUps(now: now)

@@ -35,7 +35,7 @@ public enum DockReplicaItems {
     /// With a second line under the name (an app running in the background after it was quit: "Running in Background", measured on
     /// the real Dock at 35 pt).
     public static let labelHeightWithSubtitle: CGFloat = 35
-    public static let labelPadding: CGFloat = 12
+    public static let labelPadding: CGFloat = 14
     public static let arrowWidth: CGFloat = 21
     public static let arrowHeight: CGFloat = 7
     /// The arrow's tip sits this far above the shelf.

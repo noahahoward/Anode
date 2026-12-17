@@ -9,6 +9,19 @@ public struct DockReplicaRevealPlan {
     /// The wait before it starts moving with no delay set (about 0.15 s measured, event latency included).
     public static let baseLatency: TimeInterval = 0.1
 
+    /// Where the pointer counts as being on the Dock: the shelf (and what rises from it) joined to the screen's edge it sits near,
+    /// so the few points between the edge and the shelf are part of it. Without them the pointer, moving from the edge up to a tile,
+    /// is for a moment on neither and the shelf starts to leave.
+    public static func dockArea(shelf: CGRect, screen: CGRect, edge: DockOrientation, slop: CGFloat = 2) -> CGRect {
+        var area = shelf.insetBy(dx: -slop, dy: -slop)
+        switch edge {
+        case .bottom: area = area.union(CGRect(x: shelf.minX - slop, y: screen.minY, width: shelf.width + 2 * slop, height: 1))
+        case .left: area = area.union(CGRect(x: screen.minX, y: shelf.minY - slop, width: 1, height: shelf.height + 2 * slop))
+        case .right: area = area.union(CGRect(x: screen.maxX - 1, y: shelf.minY - slop, width: 1, height: shelf.height + 2 * slop))
+        }
+        return area
+    }
+
     public private(set) var autohide: Bool
     public private(set) var delay: TimeInterval
     /// Whether it is heading for shown (true) or hidden (false).
