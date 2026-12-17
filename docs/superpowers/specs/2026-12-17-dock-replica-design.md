@@ -52,7 +52,7 @@ widgets (clock, battery, Anode functions, queued separately) never appear on the
   measured from the real Dock's AX frames and a window capture on this Mac, not guessed.
 - Phases, each shippable: (1) the shelf at the person's size, with auto-hide on or off as the person has it (the owner's
   own Dock auto-hides, so phase 1 must handle it), dots, badges, bounce, labels, Trash, eye; a left or right Dock is drawn
-  at the bottom until phase 2; (2) magnification and left and right; (3) folder stacks (fan, grid, list), recents,
+  at the bottom until phase 2 (interim only); (2) magnification and left and right; (3) folder stacks (fan, grid, list), recents,
   minimized windows in the Dock's own place.
 - All in Beta Features; no sudo (CLAUDE.md rule); updates keep existing settings (the style defaults to Bar).
 
@@ -61,7 +61,14 @@ widgets (clock, battery, Anode functions, queued separately) never appear on the
 - **Who owns auto-hide while the replica runs:** the person keeps using the real controls (Command-Option-D, System
   Settings). Anode watches `com.apple.dock`; a change of `autohide` there is taken as the person's new choice, written to
   the record, and the real Dock is forced hidden again. Quitting restores the latest recorded value.
-- **Displays:** main display only, as the Bar. A real Dock that follows the pointer to another display is not copied.
+- **Displays:** the owner's rule is "everything exactly the same", so the replica follows the pointer to another display's
+  edge the way the real Dock does (the Bar stays on the main display). Built in phase 2, with a window-keeper and reserved
+  strip for the display it is on.
+- **Dragging an icon off the replica** does what the real Dock does: the icon goes with the poof and the app is removed from
+  the Dock (a running app keeps its icon until it quits); holding it outside first shows "Remove". Hiding an app is only
+  the right-click "Hide from the Dock" entry and the eye. Dragging an app onto the Dock pins it.
+- **Phases are only a build order.** Left and right, magnification, auto-hide and display following all belong to the
+  finished feature; nothing is released as "done" while one of them is missing (a phase may ship behind Beta Features).
 - **Strictness of "windows stay clear":** approach A's 50 ms overshoot is accepted on the Dock style too.
 
 ## Known gap to state in the release note
