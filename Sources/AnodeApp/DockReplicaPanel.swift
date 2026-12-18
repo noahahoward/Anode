@@ -8,6 +8,12 @@ final class DockReplicaPanel: TaskbarDisplay {
     /// The shelf's material: Liquid Glass where the system has it (the real Dock's own), a blurred vibrancy view before that.
     private let effect: NSView = DockReplicaPanel.makeShelfMaterial()
     private let container = NSView()
+    private let edgeFill: NSView = {
+        let v = NSView()
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor(white: 0, alpha: 0.004).cgColor
+        return v
+    }()
     private let rim = DockGlassRim()
     private var panel: NSPanel?
     private let label = DockLabelPanel()
@@ -35,6 +41,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     private var slide: CGFloat = 1
 
     init() {
+        container.addSubview(edgeFill)
         container.addSubview(effect)
         container.addSubview(rim)
         container.addSubview(view)
@@ -242,9 +249,12 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     /// Put `result` on screen: the panel covers `bounds`, the material fills the shelf inside it, and the slots are in the view's own
     /// coordinates.
-    private func render(_ result: DockReplicaLayoutResult, bounds: CGRect) {
+    private func render(_ result: DockReplicaLayoutResult, bounds shelfBounds: CGRect) {
         let panel = panel ?? makePanel()
         self.panel = panel
+        // The window reaches the screen's edge, so a pointer on the edge row still points at the tile above it.
+        let bounds = screen.map { DockReplicaLayout.panelBounds(shelfBounds, orientation: preferences.orientation, screen: $0.frame) }
+            ?? shelfBounds
         shown = result
         shownBounds = bounds
         let placed = slidFrame(bounds)
@@ -252,6 +262,16 @@ final class DockReplicaPanel: TaskbarDisplay {
         container.frame = NSRect(origin: .zero, size: bounds.size)
         view.frame = container.bounds
         let shelf = result.shelf.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        // The strip beside the screen's edge, filled with a colour too faint to see but not clear: a fully transparent part of a
+        // window lets clicks through, and this one must take them.
+        let strip: CGRect
+        switch preferences.orientation {
+        case .bottom: strip = CGRect(x: 0, y: 0, width: bounds.width, height: shelf.minY)
+        case .left: strip = CGRect(x: 0, y: 0, width: shelf.minX, height: bounds.height)
+        case .right: strip = CGRect(x: shelf.maxX, y: 0, width: bounds.width - shelf.maxX, height: bounds.height)
+        }
+        if edgeFill.frame != strip { edgeFill.frame = strip }
+        view.edgeStrip = strip
         if effect.frame != shelf { effect.frame = shelf }
         Self.setCorner(effect, radius: DockReplicaMetrics.cornerReach(thickness: shelf.height) / 1.25)
         // The glass's lit edge sits 1 pt past the view's frame on the side that faces the screen (measured: its top row is 1 pt

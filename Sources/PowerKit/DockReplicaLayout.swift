@@ -92,4 +92,31 @@ public enum DockReplicaLayout {
         }
         return DockReplicaLayoutResult(shelf: shelf, slots: slots, tile: e)
     }
+
+    /// The window's bounds for a shelf (and what rises from it): `bounds` reaching out to the screen's edge the Dock lives on.
+    /// The real Dock answers a pointer anywhere between its icons and the edge, so the window covers that strip too.
+    public static func panelBounds(_ bounds: CGRect, orientation: DockOrientation, screen: CGRect) -> CGRect {
+        var r = bounds
+        switch orientation {
+        case .bottom:
+            r.size.height = bounds.maxY - screen.minY
+            r.origin.y = screen.minY
+        case .left:
+            r.size.width = bounds.maxX - screen.minX
+            r.origin.x = screen.minX
+        case .right:
+            r.size.width = screen.maxX - bounds.minX
+        }
+        return r
+    }
+
+    /// `point` (in the same space as `slots`) moved onto the shelf's middle line when it is in the strip between the shelf and
+    /// the screen's edge, so the slot under it along the shelf is the one it points at. Other points are left as they are.
+    public static func pointOnShelf(_ point: CGPoint, slots: [DockReplicaSlot], strip: CGRect, orientation: DockOrientation) -> CGPoint {
+        guard strip.contains(point), let first = slots.first else { return point }
+        switch orientation {
+        case .bottom: return CGPoint(x: point.x, y: first.rect.midY)
+        case .left, .right: return CGPoint(x: first.rect.midX, y: point.y)
+        }
+    }
 }

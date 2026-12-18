@@ -6,6 +6,8 @@ import PowerKit
 final class DockReplicaView: NSView, NSDraggingSource {
     /// The slots, in this view's coordinates (origin bottom-left, the shelf's own corner).
     var slots: [DockReplicaSlot] = [] { didSet { if slots != oldValue { needsDisplay = true; window?.invalidateCursorRects(for: self) } } }
+    /// The strip between the shelf and the screen's edge, in this view's coordinates: the pointer there points at the tile above.
+    var edgeStrip: CGRect = .zero
     var orientation: DockOrientation = .bottom { didSet { if orientation != oldValue { needsDisplay = true; window?.invalidateCursorRects(for: self) } } }
     var tile: CGFloat = 64 { didSet { if tile != oldValue { needsDisplay = true } } }
     var isUnlocked = false { didSet { if isUnlocked != oldValue { needsDisplay = true } } }
@@ -63,8 +65,10 @@ final class DockReplicaView: NSView, NSDraggingSource {
     // ── Hit testing ─────────────────────────────────────────────────────────
 
     /// The slot under `point` that can be pointed at (a separator is only space).
-    func slot(at point: NSPoint) -> DockReplicaSlot? {
-        slots.first { slot in
+    func slot(at rawPoint: NSPoint) -> DockReplicaSlot? {
+        // Between the shelf and the screen's edge the pointer is still on the tile above it, as on the real Dock.
+        let point = DockReplicaLayout.pointOnShelf(rawPoint, slots: slots, strip: edgeStrip, orientation: orientation)
+        return slots.first { slot in
             if case .item(let item) = slot.target, item.kind == .separator { return false }
             // A magnified tile rises above the shelf: its whole picture is the target.
             return slot.rect.contains(point) || (slot.target != .eye && slot.iconRect.contains(point))

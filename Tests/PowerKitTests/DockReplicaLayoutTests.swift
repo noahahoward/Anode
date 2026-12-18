@@ -87,6 +87,24 @@ final class DockReplicaLayoutTests: XCTestCase {
         XCTAssertEqual(DockReplicaMetrics.cornerReach(thickness: 84), 26.04, accuracy: 0.1)
         XCTAssertEqual(DockReplicaMetrics.cornerReach(thickness: 108), 28)
     }
+
+    func testThePanelReachesTheScreensEdgeTheDockLivesOn() {
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let shelf = CGRect(x: 100, y: 5, width: 200, height: 60)
+        XCTAssertEqual(DockReplicaLayout.panelBounds(shelf, orientation: .bottom, screen: screen), CGRect(x: 100, y: 0, width: 200, height: 65))
+        let left = CGRect(x: 5, y: 100, width: 60, height: 200)
+        XCTAssertEqual(DockReplicaLayout.panelBounds(left, orientation: .left, screen: screen), CGRect(x: 0, y: 100, width: 65, height: 200))
+        let right = CGRect(x: 935, y: 100, width: 60, height: 200)
+        XCTAssertEqual(DockReplicaLayout.panelBounds(right, orientation: .right, screen: screen), CGRect(x: 935, y: 100, width: 65, height: 200))
+    }
+
+    func testAPointInTheEdgeStripPointsAtTheTileAboveIt() {
+        let slot = DockReplicaSlot(target: .eye, rect: CGRect(x: 10, y: 5, width: 50, height: 60), iconRect: CGRect(x: 15, y: 10, width: 40, height: 40))
+        let strip = CGRect(x: 0, y: 0, width: 200, height: 5)
+        XCTAssertEqual(DockReplicaLayout.pointOnShelf(CGPoint(x: 30, y: 1), slots: [slot], strip: strip, orientation: .bottom), CGPoint(x: 30, y: 35))
+        // Anywhere else the point is left alone.
+        XCTAssertEqual(DockReplicaLayout.pointOnShelf(CGPoint(x: 30, y: 20), slots: [slot], strip: strip, orientation: .bottom), CGPoint(x: 30, y: 20))
+    }
 }
 
 final class DockDividerDragTests: XCTestCase {
