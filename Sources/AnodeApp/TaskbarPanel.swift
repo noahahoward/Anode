@@ -95,7 +95,7 @@ final class TaskbarPanel: TaskbarDisplay {
         if ears.isEmpty {
             ears = earViews.map { ear in
                 let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-                p.level = .dock
+                p.level = TaskbarWindowLevel.bar
                 p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
                 p.isOpaque = false
                 p.backgroundColor = .clear
@@ -120,8 +120,9 @@ final class TaskbarPanel: TaskbarDisplay {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        // At the Dock's own level (20): below the screenshot thumbnail, menus and other floating system windows, above app windows.
-        panel.level = .dock
+        // One step above app windows and below everything that floats (level 3 and up: another app's pop-ups and overlays,
+        // the screenshot thumbnail, menus), so those show over the bar and not behind it.
+        panel.level = TaskbarWindowLevel.bar
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         // Black behind the view, so the two bottom corners it leaves out look like the display's own rounded corners.
         panel.isOpaque = true
@@ -181,4 +182,10 @@ final class TaskbarEarView: NSView {
         rim.stroke()
         NSGraphicsContext.restoreGraphicsState()
     }
+}
+
+/// The window level of the bar and the Dock replica: just above ordinary windows (0), below every floating window (3 and
+/// up). The real Dock is at 20, which puts other apps' pop-ups behind it; here they stay in front.
+enum TaskbarWindowLevel {
+    static let bar = NSWindow.Level(rawValue: 1)
 }

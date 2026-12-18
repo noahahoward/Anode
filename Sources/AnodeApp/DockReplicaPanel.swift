@@ -1,7 +1,7 @@
 import AppKit
 import PowerKit
 
-/// The Dock replica's window: a borderless panel the size of the shelf, at the Dock's own window level, on every Space, along
+/// The Dock replica's window: a borderless panel the size of the shelf, at the bar's window level (just above app windows, below other apps' pop-ups), on every Space, along
 /// the main screen's edge. It stands aside while a full-screen window covers that screen, as the real Dock does.
 final class DockReplicaPanel: TaskbarDisplay {
     private let view = DockReplicaView(frame: .zero)
@@ -357,7 +357,7 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .dock
+        panel.level = TaskbarWindowLevel.bar
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.isOpaque = false
         panel.backgroundColor = .clear

@@ -142,10 +142,27 @@ enum DockAX {
         guard AXUIElementPerformAction(element, showMenu) == .success else { return nil }
         let deadline = Date().addingTimeInterval(0.6)
         while Date() < deadline {
-            if let menu = children(of: element).first(where: { string($0, kAXRoleAttribute) == kAXMenuRole }) { return menu }
+            if let menu = children(of: element).first(where: { string($0, kAXRoleAttribute) == kAXMenuRole }) {
+                waitUntilFilled(menu)
+                return menu
+            }
             Thread.sleep(forTimeInterval: 0.002)   // the Dock takes about 50 ms; look often so none of it is wasted
         }
         return nil
+    }
+
+    /// The menu element is there before its entries are: right after the Dock starts it can be empty or half-filled for a
+    /// moment. Wait until it has entries and their number has stopped changing (a few polls), at most 0.3 s.
+    private static func waitUntilFilled(_ menu: AXUIElement) {
+        let deadline = Date().addingTimeInterval(0.3)
+        var last = -1, steady = 0
+        while Date() < deadline {
+            let count = children(of: menu).count
+            steady = count == last ? steady + 1 : 0
+            if count > 0, steady >= 2 { return }
+            last = count
+            Thread.sleep(forTimeInterval: 0.004)
+        }
     }
 
     /// Close the menu `element` showed. The menu element can be replaced under us, so fetch it again and retry.
