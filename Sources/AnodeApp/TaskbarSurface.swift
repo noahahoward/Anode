@@ -259,6 +259,8 @@ final class TaskbarLiveSurface: TaskbarSurface {
     }
 
     private func hovered(_ item: TaskbarItem?, _ rect: CGRect) {
+        // While a right-click menu is up (or being built) no preview opens: a hover that was already waiting must not show one.
+        if menuSession.isOpen { previews()?.hideFromBar(); return }
         guard let item, item.kind == .app, let id = item.bundleID,
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else {
             previews()?.hideFromBar()
@@ -294,6 +296,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
                                            },
                                            extraPick: { [weak self] extra in self?.apply(extra) })
         guard !menu.items.isEmpty else { return }
+        previews()?.hideFromBar()
         panel.popUp(menu, at: screenPoint)
     }
 
