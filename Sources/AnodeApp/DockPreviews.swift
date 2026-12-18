@@ -700,6 +700,12 @@ final class DockPreviews {
         showTimer = nil
     }
 
+    /// Close the panel now, open or not, and drop any wait: a right-click menu is about to open and the panel must not sit
+    /// beside it. (`hideFromBar` leaves an open panel to its own tracking; this does not.)
+    func closeForMenu() {
+        hide()
+    }
+
     /// A preview of one window is a picture of what the app already shows, and a hover that opens
     /// something on every icon is noise, so the panel opens only for an app with two or more
     /// windows (minimized and hidden ones count: they are what a preview is for). Pure, for tests.

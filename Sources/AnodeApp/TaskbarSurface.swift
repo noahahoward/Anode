@@ -260,7 +260,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
 
     private func hovered(_ item: TaskbarItem?, _ rect: CGRect) {
         // While a right-click menu is up (or being built) no preview opens: a hover that was already waiting must not show one.
-        if menuSession.isOpen { previews()?.hideFromBar(); return }
+        if menuSession.isOpen { previews()?.closeForMenu(); return }
         guard let item, item.kind == .app, let id = item.bundleID,
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else {
             previews()?.hideFromBar()
@@ -274,7 +274,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
     private func showMenu(for item: TaskbarItem, at screenPoint: NSPoint) {
         guard menuSession.begin() else { return }
         defer { menuSession.end() }
-        previews()?.hideFromBar()
+        previews()?.closeForMenu()
         let node = DockAX.menu(for: item) ?? DockMenuNode(title: item.title)
         let extras = TaskbarMenuBuilder.extras(for: item, hiddenIDs: Set(settings.taskbarHiddenApps))
         let menu = TaskbarMenuBuilder.menu(from: node, extra: extras,
@@ -296,7 +296,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
                                            },
                                            extraPick: { [weak self] extra in self?.apply(extra) })
         guard !menu.items.isEmpty else { return }
-        previews()?.hideFromBar()
+        previews()?.closeForMenu()
         panel.popUp(menu, at: screenPoint)
     }
 
@@ -358,7 +358,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
     private func showDividerMenu(at screenPoint: NSPoint) {
         guard menuSession.begin() else { return }
         defer { menuSession.end() }
-        previews()?.hideFromBar()
+        previews()?.closeForMenu()
         func build(_ entries: [DockDividerMenu.Entry]) -> NSMenu {
             let menu = NSMenu()
             menu.autoenablesItems = false
