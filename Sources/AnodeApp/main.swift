@@ -3130,7 +3130,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         // nothing. `anyWindowOpen` counts titled windows only, so the backdrop and
         // the widgets are not among them. Measured: with the flag, `open Anode.app`
         // left the window hidden.
-        if !AppPresence.anyWindowOpen || main.window.isStranded { main.show() }
+        let showing = !AppPresence.anyWindowOpen || main.window.isStranded
+        // Who asked is written down: the window coming up by itself was reported with nothing to say what sent the event.
+        let sender = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: 0x73706964 /* 'spid' */)?.int32Value ?? 0
+        FeatureLog.append("run.log", "reopen asked for by \(QuitRequest.executablePath(ofProcess: sender) ?? "?") (pid \(sender)); "
+                          + (showing ? "showing the window" : "a window is already open"))
+        if showing { main.show() }
         return true
     }
 

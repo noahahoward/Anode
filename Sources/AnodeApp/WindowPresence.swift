@@ -94,6 +94,16 @@ extension NSWindow {
     }
 
     private func present() {
+        // A window that comes up while another app is in front is the one that surprises; say which window, who was in
+        // front, and the calls that led here (mangled names; `swift demangle` reads them).
+        if !NSApp.isActive {
+            let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
+            FeatureLog.append("run.log", "window \"\(title)\" brought forward over \(front)")
+            for frame in Thread.callStackSymbols.dropFirst(2).prefix(4) {
+                let parts = frame.split(separator: " ", omittingEmptySubsequences: true)
+                if parts.count > 3 { FeatureLog.append("run.log", "  from \(parts[3])") }
+            }
+        }
         followActiveSpace()
         // Not restored by ordering front; the two are different operations.
         if isMiniaturized { deminiaturize(nil) }
