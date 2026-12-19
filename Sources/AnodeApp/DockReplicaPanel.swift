@@ -130,14 +130,23 @@ final class DockReplicaPanel: TaskbarDisplay {
     private var optionTimer: Timer?
     private var showsEye: Bool { optionHeld || view.isUnlocked }
 
+    private var outsideTicks = 0
+
     private func watchOption() {
         guard optionTimer == nil else { return }
+        outsideTicks = 0
         optionTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             guard let self else { return }
-            let held = NSEvent.modifierFlags.contains(.option)
-            guard held != self.optionHeld else { return }
-            self.optionHeld = held
-            self.place()
+            // Option counts only with the pointer on the shelf: held elsewhere, with the shelf showing, the eye stays away.
+            let inside = self.panel?.frame.contains(NSEvent.mouseLocation) == true
+            let held = inside && NSEvent.modifierFlags.contains(.option)
+            if held != self.optionHeld {
+                self.optionHeld = held
+                self.place()
+            }
+            // A pointer that has been off the shelf for a second is no longer being watched; a move onto it starts this again.
+            self.outsideTicks = inside ? 0 : self.outsideTicks + 1
+            if self.outsideTicks > 12 { self.stopWatchingOption() }
         }
     }
 
@@ -188,9 +197,12 @@ final class DockReplicaPanel: TaskbarDisplay {
         if fraction < 1 { label.hide(); view.resetHover() }
         applyVisibility()
         // In place under a pointer that has not moved since: it is on a tile, so label and grow it as a move would.
-        if fraction >= 1, !wasIn, NSEvent.pressedMouseButtons == 0 {
-            view.refreshHover()
-            if panel.frame.contains(NSEvent.mouseLocation) { pointerMoved() }
+        if fraction >= 1, !wasIn {
+            watchOption()
+            if NSEvent.pressedMouseButtons == 0 {
+                view.refreshHover()
+                if panel.frame.contains(NSEvent.mouseLocation) { pointerMoved() }
+            }
         }
         if #available(macOS 26, *), fraction < 1, let glass = effect as? DockGlassView { glass.retune() }
     }
