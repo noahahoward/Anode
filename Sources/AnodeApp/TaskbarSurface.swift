@@ -234,6 +234,13 @@ final class TaskbarLiveSurface: TaskbarSurface {
 
     private func wire() {
         let view = panel
+        // The Dock replica's name label and the window preview are never up together.
+        (view as? DockReplicaPanel)?.labelHeldBack = { [weak self] item in
+            guard let id = item.bundleID,
+                  let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return false }
+            return self?.previews()?.isShowingPreview(forPid: app.processIdentifier) == true
+        }
+        previews()?.onShown = { [weak self] in (self?.panel as? DockReplicaPanel)?.hideLabel() }
         view.iconProvider = { [weak self] item in self?.minimizedIcons[item.title] }
         view.onActivate = { [weak self] item in self?.activate(item) }
         bounce.onChange = { [weak self] paths in self?.panel.hiddenIconPaths = paths }

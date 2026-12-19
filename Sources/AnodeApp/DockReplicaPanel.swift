@@ -17,6 +17,10 @@ final class DockReplicaPanel: TaskbarDisplay {
     private let rim = DockGlassRim()
     private var panel: NSPanel?
     private let label = DockLabelPanel()
+    /// Whether the label must stay down for this tile: set by the surface (a window preview is open for its app).
+    var labelHeldBack: (TaskbarItem) -> Bool = { _ in false }
+    /// Take the label away now (a preview just opened under it).
+    func hideLabel() { label.hide() }
     private var ordered: [TaskbarItem] = []
     private var preferences = DockPreferences()
     /// The shelf laid out with nothing magnified, and what is on screen now (the same, or the magnified row) with everything it covers.
@@ -60,6 +64,8 @@ final class DockReplicaPanel: TaskbarDisplay {
         view.onPointerLeft = { [weak self] in self?.pointerLeft() }
         view.onLabel = { [weak self] item, rect in
             guard let self else { return }
+            // A window preview is up for this tile: it names the app's windows itself, and the label would sit on top of it.
+            if let item, self.labelHeldBack(item) { return self.label.hide() }
             if let item, let shelf = self.shown?.shelf, let screen = self.screen {
                 // Above the shelf, or above the tile when magnification has raised it past the shelf (the label floats as high
                 // over a tile as over an unmagnified one: 12 pt).

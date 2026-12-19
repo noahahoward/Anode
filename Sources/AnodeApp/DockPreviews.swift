@@ -660,6 +660,7 @@ final class DockPreviews {
         // window to the room left above the pinned Dock and it stayed short (reproduced: Brave
         // 1130 -> 1019 pt tall). `track` holds the Dock once the pointer heads for the panel.
         panel.present(windows, iconInWindowServer: hover.icon, edge: DockEdge.current)
+        onShown?()
         // Fresh pictures of what is on screen; minimized windows keep their last one.
         WindowPreviews.shared.refresh(windows.filter { !$0.isOffScreen }.map(\.id)) { [weak self] id, image in
             self?.panel.setThumbnail(image, for: id)
@@ -672,6 +673,9 @@ final class DockPreviews {
     /// The taskbar is drawn over the Dock, so the Dock never sees the pointer and never reports a hover: the bar says which
     /// app the pointer is on instead. The same wait, the same panel, the same closing as for the real Dock. With the
     /// previews off nothing opens. The Dock is hidden while the bar is on and must stay hidden, so nothing holds it up.
+    /// Called when the panel has just opened, so the bar can take down anything it showed for the same icon.
+    var onShown: (() -> Void)?
+
     func showFromBar(pid: pid_t, iconInWindowServer: CGRect) {
         guard settings.dockPreviewsEnabled else { return }
         let hover = Hover(pid: pid, icon: iconInWindowServer)
@@ -690,6 +694,9 @@ final class DockPreviews {
 
     /// A preview panel is open (the Dock replica stays shown while one is).
     var isShowingPreview: Bool { shown != nil }
+
+    /// A preview is open for this app (not for another one the pointer has since moved on to).
+    func isShowingPreview(forPid pid: pid_t) -> Bool { shown?.pid == pid }
 
     /// The pointer left the bar's icon: a wait that has not finished is dropped. An open panel is left to its own tracking,
     /// which gives the pointer time to reach it.
