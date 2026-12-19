@@ -45,8 +45,9 @@ public enum TaskbarGeometry {
     /// against the search button, or centred on the bar's midpoint; either way they stay inside the room between the two,
     /// so a crowded bar clips the apps row and never overlaps another part (the view shrinks each app down to a minimum
     /// width, then the row is cut at the edge of its frame).
+    /// Without `hasEye` the eye has no room at all (its frame is empty, at the same place) and the others close up.
     public static func zoneFrames(bar: CGRect, apps: Int, opposite: Int, hasTrash: Bool, alignment: TaskbarAlignment,
-                                  itemWidth: CGFloat, searchWidth: CGFloat)
+                                  itemWidth: CGFloat, searchWidth: CGFloat, hasEye: Bool = true)
         -> (search: CGRect, apps: CGRect, opposite: CGRect, eye: CGRect, trash: CGRect?) {
         let search = CGRect(x: bar.minX, y: bar.minY, width: searchWidth, height: bar.height)
         var right = bar.maxX
@@ -55,8 +56,9 @@ public enum TaskbarGeometry {
             right -= itemWidth
             trash = CGRect(x: right, y: bar.minY, width: itemWidth, height: bar.height)
         }
-        right -= itemWidth
-        let eye = CGRect(x: right, y: bar.minY, width: itemWidth, height: bar.height)
+        let eyeWidth = hasEye ? itemWidth : 0
+        right -= eyeWidth
+        let eye = CGRect(x: right, y: bar.minY, width: eyeWidth, height: bar.height)
         let oppositeWidth = CGFloat(max(0, opposite)) * itemWidth
         right -= oppositeWidth
         let oppositeFrame = CGRect(x: right, y: bar.minY, width: oppositeWidth, height: bar.height)

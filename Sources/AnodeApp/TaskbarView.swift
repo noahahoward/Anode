@@ -19,6 +19,11 @@ final class TaskbarView: NSView, NSDraggingSource {
     var alignment: TaskbarAlignment = .left { didSet { if alignment != oldValue { needsDisplay = true } } }
     /// The hidden list is unlocked: the eye is drawn open.
     var isUnlocked = false { didSet { if isUnlocked != oldValue { needsDisplay = true } } }
+    /// The eye is not on the bar until Option is held over it (an eye always in view says something is hidden), and stays while the
+    /// hidden apps are showing, since it is what hides them again.
+    private var optionHeld = false { didSet { if optionHeld != oldValue { needsDisplay = true } } }
+    private var optionTimer: Timer?
+    private var showsEye: Bool { optionHeld || isUnlocked }
     var trashIsFull = false { didSet { if trashIsFull != oldValue { needsDisplay = true } } }
     /// The icon of an item the Dock gave no URL for (a minimized window); nil draws a plain window symbol.
     var iconProvider: (TaskbarItem) -> NSImage? = { _ in nil }
@@ -68,8 +73,10 @@ final class TaskbarView: NSView, NSDraggingSource {
     private func slots() -> [Slot] {
         let f = TaskbarGeometry.zoneFrames(bar: bounds, apps: zones.apps.count, opposite: zones.opposite.count,
                                            hasTrash: zones.trash != nil, alignment: alignment,
-                                           itemWidth: itemWidth, searchWidth: TaskbarGeometry.searchWidth(barHeight: bounds.height))
-        var out = [Slot(target: .search, rect: f.search), Slot(target: .eye, rect: f.eye)]
+                                           itemWidth: itemWidth, searchWidth: TaskbarGeometry.searchWidth(barHeight: bounds.height),
+                                           hasEye: showsEye)
+        var out = [Slot(target: .search, rect: f.search)]
+        if showsEye { out.append(Slot(target: .eye, rect: f.eye)) }
         let appWidth = TaskbarGeometry.fittedItemWidth(count: zones.apps.count, room: f.apps.width,
                                                        itemWidth: itemWidth, minimum: TaskbarGeometry.minItemWidth(barHeight: bounds.height))
         for (i, item) in zones.apps.enumerated() {
@@ -266,8 +273,26 @@ final class TaskbarView: NSView, NSDraggingSource {
         tracking = area
     }
 
-    override func mouseMoved(with event: NSEvent) { setHovered(slot(at: convert(event.locationInWindow, from: nil))) }
-    override func mouseExited(with event: NSEvent) { setHovered(nil) }
+    override func mouseMoved(with event: NSEvent) {
+        watchOption()
+        setHovered(slot(at: convert(event.locationInWindow, from: nil)))
+    }
+    override func mouseEntered(with event: NSEvent) { watchOption() }
+    override func mouseExited(with event: NSEvent) {
+        optionTimer?.invalidate()
+        optionTimer = nil
+        optionHeld = false
+        setHovered(nil)
+    }
+
+    /// Option is read while the pointer is over the bar: a press with the pointer still raises no event of its own here.
+    private func watchOption() {
+        optionHeld = NSEvent.modifierFlags.contains(.option)
+        guard optionTimer == nil else { return }
+        optionTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            self?.optionHeld = NSEvent.modifierFlags.contains(.option)
+        }
+    }
 
     private func setHovered(_ slot: Slot?) {
         guard slot?.target != hovered else { return }

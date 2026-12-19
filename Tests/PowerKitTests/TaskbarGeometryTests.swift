@@ -53,6 +53,15 @@ final class TaskbarGeometryTests: XCTestCase {
         XCTAssertEqual(frames(.center).apps.midX, bar.midX, accuracy: 0.5)
     }
 
+    func testWithoutTheEyeItTakesNoRoomAndTheOthersCloseUp() {
+        let with = TaskbarGeometry.zoneFrames(bar: bar, apps: 5, opposite: 2, hasTrash: true, alignment: .left, itemWidth: 40, searchWidth: 44)
+        let without = TaskbarGeometry.zoneFrames(bar: bar, apps: 5, opposite: 2, hasTrash: true, alignment: .left, itemWidth: 40,
+                                                 searchWidth: 44, hasEye: false)
+        XCTAssertEqual(without.eye.width, 0)
+        XCTAssertEqual(without.opposite.maxX, without.trash?.minX)
+        XCTAssertEqual(without.opposite.maxX - with.opposite.maxX, 40)
+    }
+
     func testOppositeZoneEndsBeforeTheEye() {
         let f = frames()
         XCTAssertEqual(f.opposite.maxX, f.eye.minX)
