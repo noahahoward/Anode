@@ -135,15 +135,25 @@ final class DockGlassView: NSGlassEffectView, DockGlassRimHost {
 /// Marks the shelf materials that are the tuned glass (the rim is drawn only on those).
 protocol DockGlassRimHost {}
 
-/// The glass's bright inner rim: a white line along the shelf's edge that fades inward over about 6 pt, measured on the real
-/// Dock the same on black and on white backdrops (so it is a white overlay of 52 % at the edge, 33 %, 11 %, then 9 % down to
-/// nothing, each step half a point). Drawn as stacked rounded borders so the corners follow the shelf's own curve.
+/// The glass's bright inner rim, as measured on the real Dock (dark appearance): over black it is 132 at the first pixel, over
+/// white 224 (below the white backdrop), and over saturated colours it is the colour made lighter, not whiter (magenta 241 89 249
+/// reads 255 111 255 at the rim, where a white overlay gives 243 153 248). That is what a LUMINOSITY blend does: the light is
+/// laid over the backdrop's own hue. Seen from the edge it fades inward over about 6 pt (alphas below, each step half a point, 0.52
+/// of the strength at the edge, then 0.33, 0.115, 0.09 ... down to nothing). Drawn as stacked rounded borders so the corners
+/// follow the shelf's own curve. In the light appearance, which was not measured, a plain white overlay stays.
+///
+/// Chosen by scoring variants (blend mode, strength, gray level) against captures of the real Dock over black, white, magenta,
+/// red, green, blue and orange (sum of channel differences over the first five rows, 1618 for the plain white overlay at 0.88 and
+/// 1055 for this one); a plain white layer added under it scored worse.
 final class DockGlassRim: NSView {
     private static let alphas: [CGFloat] = [0.52, 0.33, 0.115, 0.09, 0.07, 0.06, 0.045, 0.04, 0.028, 0.02, 0.02, 0.012, 0.005, 0.005]
     private static let step: CGFloat = 0.5
-    /// The system's own glass already adds a little light at the edge over dark backdrops, so the measured overlay is taken at 88 %
-    /// (the real Dock's rim: black 132, white 224 at the first pixel; with the full overlay the replica read 157 and 224).
-    private static let strength: CGFloat = 0.88
+    /// The plain white overlay of the light appearance: the system's own glass already adds a little light at the edge over dark
+    /// backdrops, so the measured overlay is taken at 88 %.
+    private static let plainStrength: CGFloat = 0.88
+    /// The luminosity rim of the dark appearance: the light's own gray level and its strength.
+    private static let lumaGray: CGFloat = 0.65
+    private static let lumaStrength: CGFloat = 1.4
     private var rings: [CALayer] = []
     var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
 
@@ -151,14 +161,35 @@ final class DockGlassRim: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
-        for alpha in Self.alphas {
+        for _ in Self.alphas {
             let ring = CALayer()
             ring.cornerCurve = .continuous
             ring.borderWidth = Self.step
-            ring.borderColor = NSColor.white.withAlphaComponent(alpha * Self.strength).cgColor
             layer?.addSublayer(ring)
             rings.append(ring)
         }
+        applyLook()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyLook()
+    }
+
+    private func applyLook() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, ring) in rings.enumerated() {
+            if dark {
+                ring.borderColor = NSColor(white: Self.lumaGray, alpha: min(1, Self.alphas[i] * Self.lumaStrength)).cgColor
+                ring.compositingFilter = "luminosityBlendMode"
+            } else {
+                ring.borderColor = NSColor.white.withAlphaComponent(Self.alphas[i] * Self.plainStrength).cgColor
+                ring.compositingFilter = nil
+            }
+        }
+        CATransaction.commit()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
