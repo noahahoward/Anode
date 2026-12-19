@@ -263,6 +263,17 @@ final class DockReplicaView: NSView, NSDraggingSource {
         setHovered(nil)
     }
 
+    /// Look at where the pointer already is. The shelf slides up under a pointer that stopped on the screen's edge, and then
+    /// nothing moves, so no mouse event ever names the tile it is on: the real Dock picks it up the moment it is in place.
+    func refreshHover() {
+        guard let window, window.isVisible, window.frame.contains(NSEvent.mouseLocation) else { return }
+        setHovered(slot(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+    }
+
+    /// The shelf is gone below the edge: whatever it held as hovered is not any more (no exit event comes for a hidden window,
+    /// and a stale tile would stop the same tile being hovered again).
+    func resetHover() { hovered = nil }
+
     private func setHovered(_ slot: DockReplicaSlot?) {
         guard slot?.target != hovered else { return }
         hovered = slot?.target

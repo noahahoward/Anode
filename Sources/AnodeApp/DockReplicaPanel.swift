@@ -150,12 +150,18 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     /// Move the panel along the slide without laying anything out again.
     private func slideTo(_ fraction: CGFloat) {
+        let wasIn = slide >= 1
         slide = fraction
         guard let panel, let bounds = shownBounds else { return }
         let frame = slidFrame(bounds)
         if panel.frame != frame { panel.setFrame(frame, display: false) }
-        if fraction < 1 { label.hide() }
+        if fraction < 1 { label.hide(); view.resetHover() }
         applyVisibility()
+        // In place under a pointer that has not moved since: it is on a tile, so label and grow it as a move would.
+        if fraction >= 1, !wasIn, NSEvent.pressedMouseButtons == 0 {
+            view.refreshHover()
+            if panel.frame.contains(NSEvent.mouseLocation) { pointerMoved() }
+        }
         if #available(macOS 26, *), fraction < 1, let glass = effect as? DockGlassView { glass.retune() }
     }
 
