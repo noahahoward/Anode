@@ -115,7 +115,37 @@ final class DockReplicaPanel: TaskbarDisplay {
     var onHideDrop: (TaskbarItem) -> Void { get { view.onHideDrop } set { view.onHideDrop = newValue } }
     var iconProvider: (TaskbarItem) -> NSImage? { get { view.iconProvider } set { view.iconProvider = newValue } }
     var hiddenIconPaths: Set<String> { get { view.hiddenIconPaths } set { view.hiddenIconPaths = newValue } }
-    var isUnlocked: Bool { get { view.isUnlocked } set { view.isUnlocked = newValue } }
+    var isUnlocked: Bool {
+        get { view.isUnlocked }
+        set {
+            let was = showsEye
+            view.isUnlocked = newValue
+            if showsEye != was { place() }
+        }
+    }
+
+    /// The eye (hidden apps) is not on the shelf: an eye always in view says there is something hidden. It shows while Option is
+    /// held over the shelf, and stays while the hidden apps are revealed, since it is what hides them again.
+    private var optionHeld = false
+    private var optionTimer: Timer?
+    private var showsEye: Bool { optionHeld || view.isUnlocked }
+
+    private func watchOption() {
+        guard optionTimer == nil else { return }
+        optionTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let held = NSEvent.modifierFlags.contains(.option)
+            guard held != self.optionHeld else { return }
+            self.optionHeld = held
+            self.place()
+        }
+    }
+
+    private func stopWatchingOption() {
+        optionTimer?.invalidate()
+        optionTimer = nil
+        if optionHeld { optionHeld = false; place() }
+    }
     var trashIsFull: Bool { get { view.trashIsFull } set { view.trashIsFull = newValue } }
     func iconFrameOnScreen(of item: TaskbarItem) -> NSRect? { view.iconFrameOnScreen(of: item) }
     func iconImage(of item: TaskbarItem) -> NSImage? { view.iconImage(of: item) }
@@ -214,6 +244,7 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     func close() {
         magnificationTimer?.invalidate(); magnificationTimer = nil
+        optionTimer?.invalidate(); optionTimer = nil
         reveal?.stop()
         reveal = nil
         label.hide()
@@ -241,7 +272,7 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     private func place() {
         guard let screen else { return }
-        let result = DockReplicaLayout.layout(items: ordered, hasEye: true, tile: CGFloat(tileOverride ?? preferences.tileSize),
+        let result = DockReplicaLayout.layout(items: ordered, hasEye: showsEye, tile: CGFloat(tileOverride ?? preferences.tileSize),
                                               orientation: preferences.orientation, screen: screen.frame,
                                               menuBarInset: menuBarInset(screen))
         layout = result
@@ -353,6 +384,7 @@ final class DockReplicaPanel: TaskbarDisplay {
 
     /// The pointer is over the shelf (or the tiles raised from it): grow the tiles toward it.
     fileprivate func pointerMoved() {
+        if slide >= 1 { watchOption() }
         guard preferences.magnification, slide >= 1 else { return }
         magnificationTarget = 1
         startMagnificationTimerIfNeeded()
@@ -360,6 +392,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     }
 
     fileprivate func pointerLeft() {
+        stopWatchingOption()
         magnificationTarget = 0
         startMagnificationTimerIfNeeded()
     }
