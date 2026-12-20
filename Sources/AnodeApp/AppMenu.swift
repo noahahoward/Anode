@@ -175,6 +175,9 @@ extension AppDelegate {
                 m.addItem(item)
             }
             m.addItem(.separator())
+            let charger = NSMenuItem(title: "Charger History", action: #selector(showChargerHistory(_:)), keyEquivalent: "")
+            charger.target = self
+            m.addItem(charger)
             m.addItem(developerToolsItem())
         }
     }
@@ -251,6 +254,13 @@ extension AppDelegate {
         guard let store else { return }
         if forecastCheck == nil { forecastCheck = ForecastCheckWindowController(store: store) }
         forecastCheck?.show()
+    }
+
+    /// What the charger gave over time, the battery and the lid. See `ChargerHistoryWindowController`.
+    @objc func showChargerHistory(_ sender: Any?) {
+        guard let store else { return }
+        if chargerHistory == nil { chargerHistory = ChargerHistoryWindowController(store: store) }
+        chargerHistory?.show()
     }
 
     /// Developer view of Anode itself: build, how often it samples and what that

@@ -172,6 +172,18 @@ public final class HistoryStore {
         /// beside `predicted_s` (the headline, which is steadier by design) so the
         /// two can be drawn against the same measured level.
         case pace_s
+        /// The charger, as the gauge reported it with the row: the watts coming in
+        /// (`Battery.State.adapterInput_mW`) and the watts the charger announced it
+        /// can give (`adapterWatts`, the USB-PD contract). NULL when no charger was
+        /// on the cable. Kept because a 240 W brick was once found giving 17 W for
+        /// six hours, and nothing anywhere recorded what it had been giving.
+        case adapter_in_w, adapter_rated_w
+        /// The battery's own flow in watts: positive into the pack (charging),
+        /// negative out of it. Says whether a charger was keeping up.
+        case battery_w
+        /// 1 when the lid was shut, 0 when open; a folded bucket holds the share of
+        /// it the lid was shut. NULL when the lid could not be read.
+        case lid_closed
 
         var fold: Fold {
             switch self {
@@ -441,6 +453,8 @@ public final class HistoryStore {
     /// scaled. A single such row silently dominates every SUM it lands in, so
     /// they are rejected on the way in AND filtered on the way out.
     public static let maxPlausibleWatts = 200.0
+    /// The ceiling for a charger's watts, rated or coming in: above any USB-C or MagSafe charger there is.
+    public static let maxPlausibleChargerWatts = 500.0
 
     /// No sample this app takes spans this long. Ticks run at 1-30 s and a full
     /// sweep is forced at least once a minute, so a row claiming minutes did not
@@ -515,6 +529,7 @@ public final class HistoryStore {
                        chargePercent: Double? = nil,
                        utilization: Utilization = .none,
                        forecast: Forecast = .none,
+                       charger: Charger = .none,
                        interval: TimeInterval,
                        at date: Date = Date()) {
         guard interval > 0, interval <= Self.maxPlausibleInterval else { return }
@@ -551,6 +566,7 @@ public final class HistoryStore {
                                             chargePercent: chargePercent,
                                             utilization: utilization,
                                             forecast: forecast,
+                                            charger: charger,
                                             interval: interval) {
                     sqlite3_bind_double(insI, idx, v)
                 } else {
@@ -592,6 +608,7 @@ public final class HistoryStore {
                                     chargePercent: Double?,
                                     utilization: Utilization,
                                     forecast: Forecast,
+                                    charger: Charger = .none,
                                     interval: TimeInterval) -> Double? {
         // isFinite is not enough: a wrapped counter is a perfectly finite,
         // perfectly enormous number, and that is exactly what reached the disk.
@@ -634,6 +651,13 @@ public final class HistoryStore {
         case .predicted_s:    return rate(forecast.predictedSeconds, 7 * 86_400)
         case .pace_s:         return rate(forecast.paceSeconds, 7 * 86_400)
         case .shown_pct_hr:   return rate(forecast.shownPctHr, 1000)
+        // Chargers go to 240 W (USB-C EPR), past the whole-system ceiling.
+        case .adapter_in_w:   return rate(charger.inputW, maxPlausibleChargerWatts)
+        case .adapter_rated_w: return rate(charger.ratedW, maxPlausibleChargerWatts)
+        case .battery_w:
+            guard let w = charger.batteryW, w.isFinite, abs(w) <= maxPlausibleWatts else { return nil }
+            return w
+        case .lid_closed:     return charger.lidClosed.map { $0 ? 1 : 0 }
         }
     }
 
@@ -650,6 +674,33 @@ public final class HistoryStore {
             self.paceSeconds = paceSeconds
         }
         public static let none = Forecast(predictedSeconds: nil, shownPctHr: nil)
+    }
+
+    /// The charger and the lid with one row (`Column.adapter_in_w` and the three
+    /// after it). Every field nil means not known, stored as NULL.
+    public struct Charger {
+        public var inputW: Double?
+        public var ratedW: Double?
+        public var batteryW: Double?
+        public var lidClosed: Bool?
+        public init(inputW: Double? = nil, ratedW: Double? = nil, batteryW: Double? = nil, lidClosed: Bool? = nil) {
+            self.inputW = inputW
+            self.ratedW = ratedW
+            self.batteryW = batteryW
+            self.lidClosed = lidClosed
+        }
+        public static let none = Charger()
+
+        /// What one battery reading says. The input is taken only with a charger on
+        /// the cable, and 0 is "not measured yet" (the gauge reads 0 for a moment
+        /// after plugging in), as the local API takes it.
+        public init(_ s: Battery.State?, lidClosed: Bool?) {
+            let connected = s.map { $0.onAC || $0.adapterPresent } ?? false
+            self.init(inputW: connected ? s?.adapterInput_mW.flatMap { $0 > 0 ? $0 / 1000 : nil } : nil,
+                      ratedW: connected ? s?.adapterWatts : nil,
+                      batteryW: s.map { Double($0.amperage_mA) * Double($0.voltage_mV) / 1e6 },
+                      lidClosed: lidClosed)
+        }
     }
 
     /// One bucket of a discharge, for checking the forecast against it.
@@ -708,6 +759,71 @@ public final class HistoryStore {
                     watts: sqlite3_column_double(st, 2) / dur,
                     socPercent: opt(8) ?? opt(5), predictedSeconds: opt(6),
                     shownPctHr: opt(7), paceSeconds: opt(9)))
+            }
+            return out
+        }
+    }
+
+    /// One bucket of the charger's history (`chargerSeries`).
+    public struct ChargerPoint: Equatable {
+        public let time: Date
+        /// Seconds of rows in the bucket.
+        public let seconds: Double
+        /// True when any row in the bucket was on battery.
+        public let onBattery: Bool
+        public let socPercent: Double?
+        public let inputW: Double?
+        public let ratedW: Double?
+        /// Into the pack when positive.
+        public let batteryW: Double?
+        /// Share of the bucket the lid was shut, 0…1.
+        public let lidClosed: Double?
+        public let systemW: Double?
+    }
+
+    /// The charger, the battery and the lid, bucketed to at most `maxPoints`, as
+    /// `forecastSeries` buckets. Rows from before these columns existed come back
+    /// with nil for them.
+    public func chargerSeries(since: Date, until: Date = Date(), maxPoints: Int = 700) -> [ChargerPoint] {
+        let from = since.timeIntervalSince1970
+        let to = until.timeIntervalSince1970
+        guard to > from, maxPoints > 0 else { return [] }
+        let width = max((to - from) / Double(maxPoints), 1)
+        return queue.sync {
+            guard let st = prepare("""
+                SELECT CAST((ts - ?) / ? AS INTEGER) AS b,
+                       MIN(ts), SUM(dur), MAX(on_battery),
+                       \(Self.weightedMean("soc")),
+                       \(Self.weightedMean("charge_pct")),
+                       \(Self.weightedMean("adapter_in_w")),
+                       \(Self.weightedMean("adapter_rated_w")),
+                       \(Self.weightedMean("battery_w")),
+                       \(Self.weightedMean("lid_closed")),
+                       SUM(CASE WHEN measured_j >= 0 AND measured_j / dur <= 200.0 THEN measured_j END)
+                         / SUM(CASE WHEN measured_j >= 0 AND measured_j / dur <= 200.0 THEN dur END)
+                  FROM interval
+                 WHERE ts >= ? AND ts <= ?
+                   AND dur > 0 AND dur <= \(Self.maxPlausibleInterval)
+                 GROUP BY b
+                 ORDER BY b
+                """) else { return [] }
+            defer { sqlite3_finalize(st) }
+            sqlite3_bind_double(st, 1, from)
+            sqlite3_bind_double(st, 2, width)
+            sqlite3_bind_double(st, 3, from)
+            sqlite3_bind_double(st, 4, to)
+            func opt(_ i: Int32) -> Double? {
+                sqlite3_column_type(st, i) == SQLITE_NULL ? nil : sqlite3_column_double(st, i)
+            }
+            var out: [ChargerPoint] = []
+            while sqlite3_step(st) == SQLITE_ROW {
+                let dur = sqlite3_column_double(st, 2)
+                guard dur > 0 else { continue }
+                out.append(ChargerPoint(
+                    time: Date(timeIntervalSince1970: sqlite3_column_double(st, 1)), seconds: dur,
+                    onBattery: sqlite3_column_int(st, 3) == 1,
+                    socPercent: opt(5) ?? opt(4), inputW: opt(6), ratedW: opt(7), batteryW: opt(8),
+                    lidClosed: opt(9), systemW: opt(10)))
             }
             return out
         }

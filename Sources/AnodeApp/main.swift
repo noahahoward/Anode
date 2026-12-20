@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     var store: HistoryStore?
     /// The Forecast Check window, created on first use from View → Developer Tools.
     var forecastCheck: ForecastCheckWindowController?
+    /// The Charger History window, created on first use from View → Charger History.
+    var chargerHistory: ChargerHistoryWindowController?
     /// The Anode Stats window, created on first use from View → Developer Tools.
     var anodeStats: AnodeStatsWindowController?
     /// The black strip behind the menu bar. Lives as long as the app does.
@@ -1143,6 +1145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         // decides which subsystems this tick pays for — see `visibleNeeds`.
         // An open panel is a reader too — see `MenuBarWidgetController.isPanelOpen`.
         let panelOpen = ((widgets?.isPanelOpen ?? false) || batteryMenuIsOpen) && ScreenWatch.shared.isWatched
+        // The lid as ScreenWatch last read it on a lid event, for the history row: no read of its own.
+        let lidClosed = ScreenWatch.shared.lidClosed
         // What the local API asked for since the last tick, taken once.
         let apiNeedsNow = apiNeeds, apiFullNow = apiWantsFull, apiAttributionNow = apiWantsAttribution
         apiNeeds = []
@@ -1256,6 +1260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
                                    socPercent: snap.state.map { Double($0.percent) },
                                    chargePercent: snap.state.map { snap.scale.chargePercent($0) },
                                    forecast: Self.forecastForStore(),
+                                   charger: HistoryStore.Charger(snap.state, lidClosed: lidClosed),
                                    interval: snap.interval)
             }
             var est: DrainEstimate?
