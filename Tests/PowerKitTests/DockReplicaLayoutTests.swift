@@ -76,7 +76,9 @@ final class DockReplicaLayoutTests: XCTestCase {
     func testASideDockWithTooManyItemsShrinksToFitBelowTheMenuBar() {
         let r = DockReplicaLayout.layout(items: items(apps: 40), hasEye: false, tile: 64, orientation: .left, screen: screen, menuBarInset: 39)
         XCTAssertLessThan(r.tile, 64)
-        XCTAssertLessThanOrEqual(r.shelf.height, (screen.height - 39) * DockReplicaMetrics.maxLengthShare + 0.5)
+        // A side Dock's limit is the usable edge less `sideEndMargin` at each end (measured on a real left Dock: 1046 pt on a
+        // 1130 pt edge). `maxLengthShare` is the bottom Dock's limit, along the width.
+        XCTAssertLessThanOrEqual(r.shelf.height, screen.height - 39 - 2 * DockReplicaMetrics.sideEndMargin + 0.5)
     }
 
     func testMetricsMatchTheMeasuredTable() {

@@ -21,9 +21,12 @@ public enum DockDisplayChoice {
     public static func edgeDisplay(at point: CGPoint, frames: [CGRect], orientation: DockOrientation, edge: CGFloat = 1.5) -> Int? {
         frames.firstIndex { f in
             switch orientation {
-            case .bottom: return point.y <= f.minY + edge && point.x >= f.minX && point.x <= f.maxX
-            case .left: return point.x <= f.minX + edge && point.y >= f.minY && point.y <= f.maxY
-            case .right: return point.x >= f.maxX - edge && point.y >= f.minY && point.y <= f.maxY
+            // Each test is a band along the Dock's edge of this display, bounded on both sides: with only the inner bound a
+            // point on the far edge of a display further along (x 3719.5 for a right Dock) also counted as on the first
+            // display's edge, which firstIndex then picked.
+            case .bottom: return point.y >= f.minY && point.y <= f.minY + edge && point.x >= f.minX && point.x <= f.maxX
+            case .left: return point.x >= f.minX && point.x <= f.minX + edge && point.y >= f.minY && point.y <= f.maxY
+            case .right: return point.x >= f.maxX - edge && point.x <= f.maxX && point.y >= f.minY && point.y <= f.maxY
             }
         }
     }
