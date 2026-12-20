@@ -91,3 +91,41 @@ final class AppIdentityTests: XCTestCase {
                        drains.reduce(0) { $0 + $1.watts }, accuracy: 1e-12)
     }
 }
+
+/// Claude Code installs its binary as `.../claude/versions/<version>`, so the file name is a version number. Listing it
+/// under that number made a row called "2.1.349" that changed at every update; it is named for its folder instead.
+final class VersionNamedExecutableTests: XCTestCase {
+
+    func testAVersionNumberedBinaryIsNamedForItsFolderAndNotForTheVersionsFolder() {
+        for version in ["2.1.337", "2.1.349", "10.0"] {
+            let path = "/Users/someone/.local/share/claude/versions/\(version)"
+            XCTAssertEqual(ProcessSampler.executableName(path), "claude", version)
+            let id = AppResolver.identity(forExecutablePath: path)
+            XCTAssertEqual(id.name, "claude")
+            XCTAssertFalse(id.isApp)
+        }
+    }
+
+    /// Two versions are one program, so their processes land in one row.
+    func testTwoVersionsOfTheSameProgramShareAnIdentity() {
+        let a = AppResolver.identity(forExecutablePath: "/home/u/.local/share/claude/versions/2.1.337")
+        let b = AppResolver.identity(forExecutablePath: "/home/u/.local/share/claude/versions/2.1.349")
+        XCTAssertEqual(a, b)
+    }
+
+    func testOrdinaryNamesAreLeftAlone() {
+        XCTAssertEqual(ProcessSampler.executableName("/usr/libexec/contactsd"), "contactsd")
+        XCTAssertEqual(ProcessSampler.executableName("/opt/homebrew/bin/python3.12"), "python3.12")
+        XCTAssertEqual(ProcessSampler.executableName("/usr/bin/node"), "node")
+        // Not a version: a bare number, a trailing dot, an empty path.
+        XCTAssertEqual(ProcessSampler.executableName("/tmp/1234"), "1234")
+        XCTAssertEqual(ProcessSampler.executableName("/tmp/1.2."), "1.2.")
+        XCTAssertEqual(ProcessSampler.executableName(""), "")
+    }
+
+    /// A version-named file with nothing above it but `versions` keeps its own name rather than inventing one.
+    func testAVersionNamedFileWithNoUsefulFolderKeepsItsName() {
+        XCTAssertEqual(ProcessSampler.executableName("/versions/2.1.349"), "2.1.349")
+        XCTAssertEqual(ProcessSampler.executableName("2.1.349"), "2.1.349")
+    }
+}

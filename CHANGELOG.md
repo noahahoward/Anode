@@ -7,6 +7,11 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.38.0 — 2026-12-16
+- Holding a temperature: the fans no longer go to full speed on the way up. Below your full-speed temperature the speed is held to a line that starts at 50% at your target and reaches 100% only at the full-speed temperature, so a load too big for the fans to hold the target winds the speed up as the chip warms, not straight to 100%. The 95 °C ceiling and macOS's own thermal pressure still take the fans to full speed at once.
+- Anode no longer quits when macOS's App Intents service (`linkd`) asks it to. On the macOS 27 beta that service opens Anode when Apple Intelligence looks at apps and asks it to quit once it has sat idle, which closed Anode twice in two days with nobody asking. Quits from you, from a script or from macOS shutting down are obeyed as before, and the ignored one is written to the run log.
+- The Claude Code program is listed as claude in the Processes table instead of its version number (2.1.349), and its processes from different versions are now one row.
+
 ## 1.37.0 — 2026-12-12
 - Holding a temperature: the fans now follow a straight line from your target (fans just on) to your full-speed temperature (fans at 100%), so a chip that is 79 °C on a 65 to 90 hold gets about half speed at once, whatever the Gentle, Mid or Hard setting. The setting decides how much more than the line the fans add to bring the chip back.
 - A load that arrives suddenly no longer sends the fans from stopped to a high speed in one step. Each look moves them up by at most one second's worth of the 20 points a second limit, even when the chip was cool and only looked at every few seconds. The slow first-minute climb is only for a chip that is already hot when the hold starts.
