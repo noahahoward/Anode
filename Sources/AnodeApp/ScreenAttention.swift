@@ -57,6 +57,9 @@ final class ScreenWatch {
 
     /// Whether someone can see a screen. Starts true: until it has looked, assume they can.
     private(set) var isWatched = true
+    /// The lid as last read (`update`): true shut, false open, nil when it could not be read or has not been read yet.
+    /// Kept for the history store's `lid_closed` column, which costs no read of its own.
+    private(set) var lidClosed: Bool?
     /// Told, on the main thread, each time `isWatched` changes (the value is the new one).
     var onChange: ((Bool) -> Void)?
 
@@ -86,6 +89,7 @@ final class ScreenWatch {
     @discardableResult
     func update(notify: Bool = true) -> Bool {
         let closed = lid.isClosed()
+        lidClosed = closed
         let watched = ScreenAttention.someoneCanSee(
             lidClosed: closed, externalDisplayActive: closed == true ? externalDisplayActive() : true)
         guard watched != isWatched else { return watched }
