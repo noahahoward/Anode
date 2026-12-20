@@ -742,8 +742,11 @@ final class HardDrainControllerTests: XCTestCase {
     func testWithReadyByComingDownTheLevelIsTheOneItComesDownTo() {
         settings.chargeLimit = 100
         settings.chargeReadyByEnabled = true
-        battery = ReadyByControllerTests.plugged(97)
+        // Ready By holds a charger seen being plugged in.
+        battery = ReadyByControllerTests.plugged(97, ac: false)
         let c = make()
+        battery = ReadyByControllerTests.plugged(97)
+        c.tick()
         XCTAssertEqual(c.lastDecision?.reason, .readyBy)
         XCTAssertEqual(c.hardDrainLevel, 80)
         c.pressHardDrain()

@@ -371,8 +371,10 @@ final class ChargeControlConnectionTests: XCTestCase {
     private func makeReadyBy(helperSpeaks version: Int) -> ChargeController {
         wire.answerAtOnce = .connected(fanCount: 1, version: version)
         settings.chargeReadyByEnabled = true
+        settings.chargeReadyByHoldAtMost = 54   // the Hold Limit: below the 80 it charges to, so there is a raise to plan
         settings.chargeControlEnabled = true
-        battery = ReadyByControllerTests.plugged(54)
+        // Ready By holds a charger seen being plugged in: made with it out, then it goes in.
+        battery = ReadyByControllerTests.plugged(54, ac: false)
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC")!
         let c = ChargeController(settings: settings, makeClient: { [weak self] in self?.client },
@@ -382,6 +384,8 @@ final class ChargeControlConnectionTests: XCTestCase {
                                  now: { ISO8601DateFormatter().date(from: "2026-11-12T23:00:00Z")! },
                                  calendar: { utc })
         controller = c
+        battery = ReadyByControllerTests.plugged(54)
+        c.tick()
         return c
     }
 

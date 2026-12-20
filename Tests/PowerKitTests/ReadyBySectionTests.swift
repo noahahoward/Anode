@@ -64,6 +64,21 @@ final class ReadyBySectionTests: XCTestCase {
         return f
     }
 
+    /// Ready By holds only a charger seen being plugged in, so the section is made with it out and then it goes in.
+    /// The 100 W charger was seen charging a moment ago, so the plug-in is not measured first.
+    private func makeSeeingThePlugIn(at percent: Int) -> ChargeControlFeature {
+        var seen = ChargerSpeed()
+        seen.learn(.init(percent: 100, inputW: 1, amperage_mA: 1, fullChargeCapacity_mAh: 5000, ratedWatts: 100,
+                         osLimit: 100), at: clockNow)
+        settings.chargerSpeedRecord = seen.encoded
+        battery = ReadyByControllerTests.plugged(percent, ac: false)
+        let f = make()
+        battery = ReadyByControllerTests.plugged(percent)
+        controller?.tick()
+        f.refresh()
+        return f
+    }
+
     /// The waits the section asked for, in order, and the ones it cancelled: the test is the clock.
     private var waits: [(delay: TimeInterval, work: () -> Void)] = []
     private var cancelled: Set<Int> = []
@@ -114,7 +129,7 @@ final class ReadyBySectionTests: XCTestCase {
     /// shown at the next redraw.
     func testTheStatusLineFollowsAChangeOfTimeZone() throws {
         settings.chargeReadyByEnabled = true
-        let f = make()
+        let f = makeSeeingThePlugIn(at: 64)
         let raiseAt = try XCTUnwrap(controller?.lastDecision?.readyBy?.raiseAt)
         let inUTC = ChargeControlFeature.shortTime(raiseAt, timeZone: TimeZone(identifier: "UTC")!)
         let inTokyo = ChargeControlFeature.shortTime(raiseAt, timeZone: TimeZone(identifier: "Asia/Tokyo")!)
@@ -165,27 +180,28 @@ final class ReadyBySectionTests: XCTestCase {
         send(f.readyByTimePicker)
     }
 
-    /// The bug, as it happened at 21:23: the time was 22:30 and was being changed to 22:26. Changing the hour first
-    /// made it 21:30, seven minutes away, whose time to charge had come, and the charger was switched on; two
-    /// seconds later the minutes were done and it was switched off again. Nothing is written until the picker is
-    /// still, so the time in between never reaches Charge Control.
+    /// The bug, as it happened at 21:23: the time was being changed by its hour and then its minutes, and the hour
+    /// changed first made a time whose start had come, so the charger was switched on; two seconds later the minutes
+    /// were done and it was switched off again. Nothing is written until the picker is still, so the time in between
+    /// never reaches Charge Control. (Here 23:30 becomes 23:26 by way of 22:30, whose start, 16 minutes of charge and
+    /// the hour before it, is 21:14: already past.)
     func testATimeInBetweenIsNeverActedOn() {
         clockNow = ISO8601DateFormatter().date(from: "2026-11-13T21:23:00Z")!
         settings.chargeReadyByEnabled = true
-        settings.chargeReadyByMinutes = 22 * 60 + 30
-        let f = make()
+        settings.chargeReadyByMinutes = 23 * 60 + 30
+        let f = makeSeeingThePlugIn(at: 64)
         XCTAssertEqual(controller?.lastDecision?.reason, .readyBy)
         XCTAssertEqual(client.state?.mclLimit, 64, "the fixture is not holding")
         let before = client.limitCalls.count + helper.commands.count
-        step(f, to: 21 * 60 + 30)       // the hour, first
-        XCTAssertEqual(settings.chargeReadyByMinutes, 22 * 60 + 30, "a time in between was written")
+        step(f, to: 22 * 60 + 30)       // the hour, first
+        XCTAssertEqual(settings.chargeReadyByMinutes, 23 * 60 + 30, "a time in between was written")
         XCTAssertEqual(client.state?.mclLimit, 64, "the charger was switched on for a time in between")
-        step(f, to: 21 * 60 + 26)       // then the minutes
-        step(f, to: 22 * 60 + 26)       // and the hour back
+        step(f, to: 22 * 60 + 26)       // then the minutes
+        step(f, to: 23 * 60 + 26)       // and the hour back
         XCTAssertEqual(client.limitCalls.count + helper.commands.count, before, "something was sent while it was being chosen")
-        XCTAssertEqual(f.pendingReadyByMinutes, 22 * 60 + 26)
+        XCTAssertEqual(f.pendingReadyByMinutes, 23 * 60 + 26)
         settle()
-        XCTAssertEqual(settings.chargeReadyByMinutes, 22 * 60 + 26)
+        XCTAssertEqual(settings.chargeReadyByMinutes, 23 * 60 + 26)
         XCTAssertNil(f.pendingReadyByMinutes)
         XCTAssertEqual(client.state?.mclLimit, 64, "still holding, for the time that was chosen")
     }
@@ -433,8 +449,7 @@ final class ReadyBySectionTests: XCTestCase {
         settings.chargeReadyByLowerEnabled = true
         settings.chargeReadyByEnabled = true
         settings.chargeLimit = 100
-        battery = ReadyByControllerTests.plugged(97)
-        let f = make()
+        let f = makeSeeingThePlugIn(at: 97)
         XCTAssertEqual(client.state?.mclLimit, 80, "the battery was held where it was")
         XCTAssertTrue(f.statusLabel.stringValue.hasPrefix("Running from the battery down to 80%, then charging from about "),
                       f.statusLabel.stringValue)

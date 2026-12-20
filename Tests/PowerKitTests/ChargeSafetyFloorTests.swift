@@ -134,8 +134,8 @@ final class ChargeSafetyFloorTests: XCTestCase {
         let (d, suite) = try TestDefaults.make(owner: "ChargeSafetyFloor", test: name)
         defer { TestDefaults.destroy(d, suite) }
         let s = Settings(defaults: d)
-        d.set(22, forKey: "chargeLimit")
-        d.set(40, forKey: "chargeReadyByHoldAtMost")
+        d.set(22, forKey: "anode." + Settings.Key.chargeLimit)
+        d.set(40, forKey: "anode." + Settings.Key.chargeReadyByHoldAtMost)
         XCTAssertEqual(s.chargeLimit, 50)
         XCTAssertEqual(s.chargeReadyByHoldAtMost, 50)
     }

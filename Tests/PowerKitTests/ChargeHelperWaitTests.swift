@@ -137,11 +137,16 @@ final class ChargeHelperWaitTests: XCTestCase {
         let sixHoursOn = Calendar.current.dateComponents([.hour, .minute], from: Date().addingTimeInterval(6 * 3600))
         settings.chargeReadyByMinutes = (sixHoursOn.hour ?? 0) * 60 + (sixHoursOn.minute ?? 0)
         settings.chargeControlEnabled = true
+        // Ready By holds a charger seen being plugged in: the controller starts on battery and then sees it.
+        var pluggedIn = false
         let c = ChargeController(settings: settings, makeClient: { [client] in client }, helper: adapter,
-                                 battery: { ChargeControllerTests.state(54) }, chargerSwitch: { nil },
+                                 battery: { ChargeControllerTests.state(54, ac: pluggedIn) }, chargerSwitch: { nil },
                                  log: { [weak self] in self?.lines.append($0) },
                                  workspace: center, limitInForce: ChargeLimitInForce(), onConsole: { true })
         controller = c
+        c.tick()
+        pluggedIn = true
+        c.tick()
         spin(until: { c.lastDecision?.reason == .readyBy && c.status == .active(c.lastDecision!) })
         stalling.answering = false
         let took = measured { c.willSleep() }

@@ -413,8 +413,6 @@ final class ReadyByControllerTests: XCTestCase {
     // written out whole. The person's own limit is the only one that charges as usual.
     private static let noPlan = "because no wake could be arranged for Ready By"
     private static let limitSentence = "the Mac sleeps with the battery charging as usual, to 80%, \(noPlan); it is back when the Mac wakes"
-    private static let driftSentence = "the Mac sleeps with the battery drifting below the limit, held at 78% by Drift Below "
-        + "the Limit, \(noPlan); Ready By is back when the Mac wakes"
 
     /// A limit only the helper can set goes in too, waited for within the same budget, after the plan's own try.
     func testAHelperOnlyLimitIsWaitedForWhenThePlanIsRefused() {
@@ -484,16 +482,17 @@ final class ReadyByControllerTests: XCTestCase {
                       lines.joined(separator: "\n"))
     }
 
-    /// The stand-in is for the sleep: on a wake before the start moment Ready By is back and holds at 67.
-    func testTheStandInIsGoneAtTheWakeAndReadyByHoldsAgain() {
+    /// The battery was raised for the sleep, so this connection does not go back to the hold: on a wake before the start
+    /// moment the person's own limit is what is in force, not 67 (holding only follows a plug-in that was seen).
+    func testAfterARaisedSleepTheWakeDoesNotHoldAgain() {
         let (c, startRefusing) = holdThenRefuseAtSleep()
         startRefusing()
         c.willSleep()
         XCTAssertEqual(client.state?.mclLimit, 90)
         helper.answer = { _ in FanReply(ok: true, message: "ok") }
         c.didWake(now: clockNow.addingTimeInterval(3600))
-        XCTAssertEqual(c.lastDecision?.reason, .readyBy)
-        XCTAssertEqual(client.state?.mclLimit, 67, "the stand-in outlived the sleep")
+        XCTAssertNotEqual(c.lastDecision?.reason, .readyBy, "the hold came back after the battery was raised for the sleep")
+        XCTAssertEqual(client.state?.mclLimit, 87, "the person's own limit is not what is in force")
     }
 
     /// And on a wake after the start moment the person's own limit goes back in.
@@ -532,9 +531,9 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertTrue(lines.contains(Self.limitSentence), lines.joined(separator: "\n"))
     }
 
-    /// Ready By is set aside for that sleep only: on the wake it holds again, and the plan is tried again at the next
-    /// sleep; the status line follows the decision.
-    func testReadyByIsBackAtTheWakeAfterAPlanWasRefused() {
+    /// A refused plan charges the battery for the sleep, and the wake does not take that back: the limit stays the
+    /// person's own (a hold follows only a plug-in that was seen), and the next sleep needs no plan.
+    func testAfterARefusedPlanTheWakeKeepsThePersonsLimit() {
         var refuse = true
         helper.answer = { cmd in
             if case .scheduleChargeLimit = cmd, refuse { return FanReply(ok: false, message: ChargeRefusal.wakeNotScheduled) }
@@ -544,13 +543,12 @@ final class ReadyByControllerTests: XCTestCase {
         c.willSleep()
         XCTAssertEqual(client.state?.mclLimit, 80)
         c.didWake(now: clockNow.addingTimeInterval(3600))
-        XCTAssertEqual(c.lastDecision?.reason, .readyBy, "Ready By stayed set aside after the wake")
-        XCTAssertEqual(client.state?.mclLimit, 64, "the hold level did not come back")
-        guard case .active(let d) = c.status, d.reason == .readyBy else { return XCTFail("status \(c.status)") }
+        XCTAssertNotEqual(c.lastDecision?.reason, .readyBy, "the hold came back after the battery was raised for the sleep")
+        XCTAssertEqual(client.state?.mclLimit, 80, "the person's limit was not kept")
         refuse = false
         c.willSleep()
-        XCTAssertNotNil(c.wakePlan, "the plan was not tried again at the next sleep")
-        XCTAssertEqual(client.state?.mclLimit, 64)
+        XCTAssertNil(c.wakePlan, "a plan was sent with nothing held")
+        XCTAssertEqual(client.state?.mclLimit, 80)
     }
 
     /// The helper not answering within the sleep budget does not hold the Mac up; the battery charges as usual.
@@ -641,27 +639,21 @@ final class ReadyByControllerTests: XCTestCase {
 
     // ── Going to sleep drifting below the limit ─────────────────────────────
 
-    /// Drift Below the Limit is below Ready By: the battery rests inside the band, Ready By holds it there for the
-    /// night, and when its plan is refused the decision made again is the drift rest at the level the battery is at. It
-    /// is not charging as usual.
-    func testARefusedPlanWhileDriftingSaysTheBatteryIsDriftingBelowTheLimit() throws {
+    /// Drift Below the Limit is below Ready By: plugged in with a Ready By to come, Ready By holds; when its plan is
+    /// refused the battery is not left drifting below Ready By's limit for the night, it charges to it.
+    func testARefusedPlanWithDriftOnStillChargesToReadyBysLimit() throws {
         settings.chargeDriftEnabled = true
-        battery = Self.plugged(80)
-        let c = make()
-        XCTAssertEqual(c.lastDecision?.reason, .drift, "the fixture is not resting at the limit")
         battery = Self.plugged(78)
-        c.tick()
-        XCTAssertEqual(c.lastDecision?.reason, .readyBy, "the fixture: Ready By holds the battery inside the band")
+        let c = make()
+        XCTAssertEqual(c.lastDecision?.reason, .readyBy, "the fixture: Ready By holds after the plug-in")
         helper.answer = { cmd in
             if case .scheduleChargeLimit = cmd { return FanReply(ok: false, message: ChargeRefusal.wakeNotScheduled) }
             return FanReply(ok: true, message: "ok")
         }
         c.willSleep()
         XCTAssertNil(c.wakePlan)
-        XCTAssertEqual(c.lastDecision?.reason, .drift)
-        XCTAssertEqual(client.state?.mclLimit, 78)
-        XCTAssertTrue(lines.contains(Self.driftSentence), lines.joined(separator: "\n"))
-        XCTAssertFalse(lines.contains { $0.contains("charging as usual") }, lines.joined(separator: "\n"))
+        XCTAssertNotEqual(c.lastDecision?.reason, .drift, "drift held the battery below Ready By's limit for the night")
+        XCTAssertEqual(client.state?.mclLimit, 80)
     }
 
     /// Ready By had started charging and heat paused it: the start moment has passed, so the plan is for half an hour
@@ -828,16 +820,18 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertTrue(schedules.isEmpty)
     }
 
-    /// A moment outside its window (more than 12 hours off) is no Ready By moment: the plan is the one for a pause
-    /// alone, half an hour on.
-    func testAHotPackWithTheMomentBeyondTheWindowIsPlannedForHalfAnHourFromNow() throws {
+    /// Ready By has no window: one event a day, however far off. 18 hours before 07:00 the next Ready By is still the
+    /// one the plan is for, not a pause alone half an hour on.
+    func testAHotPackLongBeforeTheMomentIsPlannedForReadyBy() throws {
         clockNow = Self.utc("2026-11-12T13:00:00Z")   // 18 hours before 07:00
         hotAtNight()
         let c = make()
         c.willSleep()
-        let cooled = clockNow.addingTimeInterval(ChargeController.heatCoolingTime)
-        XCTAssertEqual(try XCTUnwrap(c.wakePlan),
-                       ChargeController.WakePlan(by: cooled, limit: 80, raiseAt: cooled, forHeatAlone: true))
+        let plan = try XCTUnwrap(c.wakePlan)
+        XCTAssertEqual(plan.by, Self.utc("2026-11-13T07:00:00Z"))
+        XCTAssertEqual(plan.limit, 80)
+        XCTAssertFalse(plan.forHeatAlone)
+        XCTAssertLessThan(plan.raiseAt, plan.by)
     }
 
     /// The Mac wakes before the moment, after an hour asleep, and the pack reads cool: the sleep was the pause's wait,
@@ -1032,8 +1026,12 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertTrue(schedules.isEmpty, "a plan was sent to a helper that closes the connection on it")
         XCTAssertNil(c.wakePlan)
         XCTAssertEqual(helper.waited.count, 0)
+        XCTAssertNotEqual(c.lastDecision?.reason, .readyBy,
+                          "no helper can wake the Mac, so the battery charges now rather than stay held")
         helper.speaksReadyBy = true
-        c.sendThePlan(deadline: Date().addingTimeInterval(2), now: nil)
+        c.shutdown()
+        let again = holding()
+        again.sendThePlan(deadline: Date().addingTimeInterval(2), now: nil)
         XCTAssertEqual(schedules.count, 1, "and with protocol 3 it goes")
     }
 
