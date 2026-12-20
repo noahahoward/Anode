@@ -41,10 +41,13 @@ public struct BatteryMenuModel: Equatable {
         public var topUpRunning: Bool
         /// Top Up has something to do: the charger is in (a running one can always be cancelled).
         public var canTopUp: Bool
+        /// What Charge Control is doing, in a few words, under the row ("Holding at 80% · charging at 5:12 AM"); nil for
+        /// no line.
+        public var status: String?
         public init(limit: Int, range: ClosedRange<Int>, softDrainRunning: Bool, hardDrainRunning: Bool,
-                    topUpRunning: Bool = false, canTopUp: Bool = true) {
+                    topUpRunning: Bool = false, canTopUp: Bool = true, status: String? = nil) {
             self.limit = limit; self.range = range; self.softDrainRunning = softDrainRunning; self.hardDrainRunning = hardDrainRunning
-            self.topUpRunning = topUpRunning; self.canTopUp = canTopUp
+            self.topUpRunning = topUpRunning; self.canTopUp = canTopUp; self.status = status
         }
     }
 

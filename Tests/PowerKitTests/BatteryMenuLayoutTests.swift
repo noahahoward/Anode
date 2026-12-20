@@ -92,7 +92,7 @@ final class BatteryMenuLayoutTests: XCTestCase {
     }
 
     func testTheChargeLimitSectionIsAHeadingAndARowUnderTheModesWithLinesAround() {
-        var m = model(); m.chargeLimit = .init(limit: 80, range: 20...100, softDrainRunning: false, hardDrainRunning: false)
+        var m = model(); m.chargeLimit = .init(limit: 80, range: 50...100, softDrainRunning: false, hardDrainRunning: false)
         let r = BatteryMenuLayout.frames(for: m)
         XCTAssertEqual(r.rows.filter { $0.kind == .divider }.map(\.frame.minY), [59.5, 188.5, 253.5, 308.5])
         XCTAssertEqual(y(r, .heading("Charge Limit: 80%")), 197.5, "the limit is in the heading, not beside the slider")
@@ -105,12 +105,12 @@ final class BatteryMenuLayoutTests: XCTestCase {
     func testTheHeadingNamesTheLimit() {
         XCTAssertEqual(BatteryMenuLayout.chargeLimitTitle(80), "Charge Limit: 80%")
         XCTAssertEqual(BatteryMenuLayout.chargeLimitTitle(100), "Charge Limit: 100%")
-        var m = model(); m.chargeLimit = .init(limit: 65, range: 20...100, softDrainRunning: false, hardDrainRunning: false)
+        var m = model(); m.chargeLimit = .init(limit: 65, range: 50...100, softDrainRunning: false, hardDrainRunning: false)
         XCTAssertNotNil(y(BatteryMenuLayout.frames(for: m), .heading("Charge Limit: 65%")))
     }
 
     func testTheChargeLimitSectionStandsWithNoApps() {
-        var m = model(apps: []); m.chargeLimit = .init(limit: 80, range: 20...100, softDrainRunning: false, hardDrainRunning: false)
+        var m = model(apps: []); m.chargeLimit = .init(limit: 80, range: 50...100, softDrainRunning: false, hardDrainRunning: false)
         let r = BatteryMenuLayout.frames(for: m)
         XCTAssertEqual(r.rows.filter { $0.kind == .divider }.map(\.frame.minY), [59.5, 188.5, 253.5])
         XCTAssertEqual(r.height, 222.5 + 65, accuracy: 0.01)

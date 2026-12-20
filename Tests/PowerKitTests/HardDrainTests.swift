@@ -671,7 +671,7 @@ final class HardDrainControllerTests: XCTestCase {
     func testOnBatteryItDrainsDownToFivePercent() {
         settings.chargeLimit = 100
         settings.chargeReadyByEnabled = true
-        settings.chargeReadyByHoldAtMost = 40
+        settings.chargeReadyByHoldAtMost = 60
         battery = ReadyByControllerTests.plugged(95, ac: false)
         let c = make()
         XCTAssertEqual(c.hardDrainLevel, 5)
@@ -693,11 +693,11 @@ final class HardDrainControllerTests: XCTestCase {
 
     /// On the charger the level is still the one the battery is held at: below it the charger takes over.
     func testOnTheChargerTheLevelIsStillTheLimit() {
-        settings.chargeLimit = 20
-        battery = ReadyByControllerTests.plugged(60)
+        settings.chargeLimit = 60
+        battery = ReadyByControllerTests.plugged(80)
         let c = make()
-        XCTAssertEqual(c.hardDrainLevel, 20)
-        battery = ReadyByControllerTests.plugged(60, ac: false)
+        XCTAssertEqual(c.hardDrainLevel, 60)
+        battery = ReadyByControllerTests.plugged(80, ac: false)
         c.tick()
         XCTAssertEqual(c.hardDrainLevel, 5)
     }
@@ -707,15 +707,15 @@ final class HardDrainControllerTests: XCTestCase {
     func testPluggedBackInItFollowsTheChargersRule() {
         settings.chargeLimit = 100
         settings.chargeReadyByEnabled = true
-        settings.chargeReadyByHoldAtMost = 40
+        settings.chargeReadyByHoldAtMost = 60
         battery = ReadyByControllerTests.plugged(95, ac: false)
         let c = make()
         c.pressHardDrain()
         battery = ReadyByControllerTests.plugged(90)
         c.tick()
-        XCTAssertEqual(c.lastDecision?.reason, .readyBy, "the fixture: Ready By holds at 40")
+        XCTAssertEqual(c.lastDecision?.reason, .readyBy, "the fixture: Ready By holds at 60")
         XCTAssertTrue(c.isHardDrainRequested)
-        XCTAssertEqual(c.hardDrainLevel, 40)
+        XCTAssertEqual(c.hardDrainLevel, 60)
     }
 
     func testItEndsWhenChargeControlIsSwitchedOffOrAnodeQuits() {

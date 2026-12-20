@@ -40,5 +40,7 @@ public enum BatteryMenuMetrics {
     public static let gearSize: CGFloat = 16
     /// The charge limit row: a slider with the minus button and the percentage, as tall as a mode row.
     public static let chargeRowHeight: CGFloat = 32
+    /// Between the charge limit row and the status line under it.
+    public static let chargeStatusGap: CGFloat = 4
 }
 

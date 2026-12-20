@@ -176,12 +176,13 @@ final class ChargerSpeedTests: XCTestCase {
     /// Just plugged in, about to hold without charging: it charges for the measurement, and then holds as before.
     func testThePolicyChargesWhileTheChargerIsMeasured() {
         let s = ChargeSettingsSnapshot(limit: 100, driftEnabled: false, driftGap: 5, pauseWhenHotEnabled: false,
-                                       maxTemperatureC: 40, holdDuringSleep: false, drainAutomatically: false,
+                                       maxTemperatureC: 40, drainAutomatically: false,
                                        readyByEnabled: true)
         let by = t0.addingTimeInterval(8 * 3600)
         var m = ChargeMemory()
         var i = ChargeInputs(percent: 85, onAC: true, temperatureC: 25, sleeping: false, fullCharge: false,
-                             manualDrain: false, now: t0, readyBy: by, chargeRate: 1.0, measureCharger: true)
+                             manualDrain: false, now: t0, readyBy: by, chargeRate: 1.0,
+                             lastEventAt: t0.addingTimeInterval(-3600), connectedAt: t0, measureCharger: true)
         let d = ChargePolicy.decide(s, i, &m)
         XCTAssertEqual(d.reason, .readyBy)
         XCTAssertEqual(d.osLimit, 100)

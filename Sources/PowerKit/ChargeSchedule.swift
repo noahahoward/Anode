@@ -18,7 +18,7 @@ public struct ChargeSchedule: Equatable, Codable {
     }
 
     public struct Day: Equatable, Codable {
-        /// The day's limit, 20…100; nil for the person's own.
+        /// The day's limit, 50…100; nil for the person's own.
         public var limit: Int?
         public var readyBy: ReadyBy
 
@@ -95,25 +95,32 @@ public struct ChargeSchedule: Equatable, Codable {
 
     /// What the week says at one moment.
     public struct Resolved: Equatable {
-        /// The limit in force now, Ready By aside: the day's, or the next day's once it has taken over.
+        /// The Hard Limit in force now: the limit set by the latest event (`resolve`).
         public var limit: Int
-        /// The day that limit is (`days`' index): today, or tomorrow once it has taken over.
+        /// The day that limit is (`days`' index): the day of the latest event.
         public var limitDay: Int
-        /// The next Ready By moment after now, however far off; nil when no day has one.
+        /// When that event was: the Ready By time or the midnight that set `limit`; nil when none was found.
+        public var lastEventAt: Date?
+        /// The next Ready By time after now; nil when no day has one.
         public var readyBy: Date?
-        /// The limit of that moment's day: what Ready By charges to.
+        /// The limit of that time's day: what Ready By charges to.
         public var readyByLimit: Int
-        /// The next moment the limit in force changes, and to what, when it is before the end of tomorrow; nil when it
-        /// does not change before then.
+        /// The midnight of a day with no Ready By time, and its limit, when it comes before `readyBy` (or when there is
+        /// no `readyBy`): the limit in force changes then, and Ready By's time is not the next event.
         public var nextChange: Change?
 
-        public init(limit: Int, limitDay: Int, readyBy: Date?, readyByLimit: Int, nextChange: Change? = nil) {
+        public init(limit: Int, limitDay: Int, lastEventAt: Date? = nil, readyBy: Date?, readyByLimit: Int,
+                    nextChange: Change? = nil) {
             self.limit = limit
             self.limitDay = limitDay
+            self.lastEventAt = lastEventAt
             self.readyBy = readyBy
             self.readyByLimit = readyByLimit
             self.nextChange = nextChange
         }
+
+        /// The next event is a Ready By time (no day's midnight comes first).
+        public var readyByIsNext: Bool { readyBy != nil && nextChange == nil }
     }
 
     public struct Change: Equatable {
@@ -125,11 +132,6 @@ public struct ChargeSchedule: Equatable, Codable {
             self.limit = limit
         }
     }
-
-    /// How fast a battery is taken to come down in use, in percent an hour, for a day whose limit is lower than the day
-    /// before: the day before gives way early enough for a battery at its limit to have come down to the new one by
-    /// midnight. A full battery and a limit of 80% the next day: from 10 pm on, the limit is 80%.
-    public static let comingDownPerHour = 10.0
 
     /// The limit of day `index`, and its Ready By time; nil when it has none.
     public func limit(ofDay index: Int, _ d: Defaults) -> Int { days[index].limit ?? d.limit }
@@ -150,37 +152,21 @@ public struct ChargeSchedule: Equatable, Codable {
 
     /// What the week says at `now`, on `calendar`.
     ///
-    /// A day takes over at midnight, or, when its limit is lower than the day before's, as many hours earlier as it
-    /// takes to come down the difference at `comingDownPerHour`. A day with a Ready By time takes over sooner still, in
-    /// effect: Ready By works towards its time, with that day's limit, from as far ahead as its window reaches
-    /// (`ChargePolicy.readyByWindow`), and the controller gives Ready By that limit while it does.
+    /// The rules, and the only ones (no windows, no early or late switch-overs, nothing that depends on whether the Mac
+    /// is awake):
+    ///
+    ///  * Every day has exactly one event. A day with a Ready By time: that time. A day without one: its midnight.
+    ///  * The Hard Limit in force is the limit of the day of the latest event at or before now.
+    ///  * The next Ready By time is the first one after now, and Ready By charges to its day's limit. Ready By decides
+    ///    when to start (`ChargePolicy`); here it is only the time and the limit.
+    ///  * A day without Ready By whose midnight comes before the next Ready By time is the next change of limit.
     public func resolve(now: Date, calendar: Calendar, defaults d: Defaults) -> Resolved {
         let today = calendar.startOfDay(for: now)
-        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) else {
-            return Resolved(limit: d.limit, limitDay: Self.index(of: now, calendar: calendar), readyBy: nil,
-                            readyByLimit: d.limit)
-        }
-        let i0 = Self.index(of: today, calendar: calendar)
-        let i1 = Self.index(of: tomorrow, calendar: calendar)
-        let l0 = limit(ofDay: i0, d), l1 = limit(ofDay: i1, d)
-
-        var limitNow = l0, limitDay = i0
-        var change: Change?
-        if l1 < l0 {
-            let lead = Double(l0 - l1) / Self.comingDownPerHour * 3600
-            let at = tomorrow.addingTimeInterval(-lead)
-            if now >= at { limitNow = l1; limitDay = i1 } else { change = Change(at: at, limit: l1) }
-        } else if l1 > l0 {
-            change = Change(at: tomorrow, limit: l1)
-        }
-
-        // The next Ready By moment: the first day, from today on, whose time is still to come.
-        var moment: Date?
-        var momentLimit = limitNow
-        for k in 0...7 {
-            guard let day = calendar.date(byAdding: .day, value: k, to: today) else { break }
+        func event(_ k: Int) -> (at: Date, limit: Int, readyBy: Bool, day: Int)? {
+            guard let day = calendar.date(byAdding: .day, value: k, to: today) else { return nil }
             let i = Self.index(of: day, calendar: calendar)
-            guard let m = readyByMinutes(ofDay: i, d) else { continue }
+            let l = limit(ofDay: i, d)
+            guard let m = readyByMinutes(ofDay: i, d) else { return (day, l, false, i) }
             var time = DateComponents()
             time.hour = m / 60
             time.minute = m % 60
@@ -189,12 +175,32 @@ public struct ChargeSchedule: Equatable, Codable {
             // next one that does exist, and one it has twice is the first.
             guard let at = calendar.nextDate(after: day.addingTimeInterval(-1), matching: time,
                                              matchingPolicy: .nextTime, repeatedTimePolicy: .first,
-                                             direction: .forward), at > now else { continue }
-            moment = at
-            momentLimit = limit(ofDay: i, d)
+                                             direction: .forward) else { return nil }
+            return (at, l, true, i)
+        }
+        var limitDay = Self.index(of: today, calendar: calendar)
+        var limitNow = limit(ofDay: limitDay, d)
+        var lastAt: Date?
+        for k in stride(from: 0, through: -8, by: -1) {
+            guard let e = event(k), e.at <= now else { continue }
+            limitNow = e.limit
+            limitDay = e.day
+            lastAt = e.at
             break
         }
-        return Resolved(limit: limitNow, limitDay: limitDay, readyBy: moment, readyByLimit: momentLimit,
+        var moment: Date?
+        var momentLimit = limitNow
+        var change: Change?
+        for k in 0...8 {
+            guard let e = event(k), e.at > now else { continue }
+            if e.readyBy {
+                moment = e.at
+                momentLimit = e.limit
+                break
+            }
+            if change == nil { change = Change(at: e.at, limit: e.limit) }
+        }
+        return Resolved(limit: limitNow, limitDay: limitDay, lastEventAt: lastAt, readyBy: moment, readyByLimit: momentLimit,
                         nextChange: change)
     }
 }

@@ -483,14 +483,14 @@ final class ChargeControllerTests: XCTestCase {
         XCTAssertTrue(lines.contains { $0.hasPrefix("put back macOS's own settings") }, lines.joined(separator: "\n"))
     }
 
-    /// A hold is a limit too (Pause When Hot at 24%): it is not put back to the person's own, it is lifted with
+    /// A hold is a limit too (Pause When Hot at 64%): it is not put back to the person's own, it is lifted with
     /// the rest.
     func testQuittingLiftsAHoldToo() {
         settings.chargePauseWhenHotEnabled = true
-        battery = Self.state(24, temperature: 40)
+        battery = Self.state(64, temperature: 40)
         helper.landsOn = client
         let c = make()
-        XCTAssertEqual(client.state?.mclLimit, 24)
+        XCTAssertEqual(client.state?.mclLimit, 64)
         c.shutdown()
         XCTAssertEqual(client.state, NativeChargeState(mclEnabled: false, mclLimit: 100, optimizedChargingEnabled: true),
                        "a heat hold was left in force after the quit")
@@ -1389,14 +1389,14 @@ final class ChargeControllerTests: XCTestCase {
     /// one is in force, nil while off.
     func testTheLimitInForceIsPublished() {
         settings.chargePauseWhenHotEnabled = true
-        battery = Self.state(24, temperature: 40)
+        battery = Self.state(64, temperature: 40)
         let c = make()
         let read = { () -> Int? in
             var v: Int?
             DispatchQueue.global().sync { v = self.limitInForce.value }
             return v
         }
-        XCTAssertEqual(read(), 24)
+        XCTAssertEqual(read(), 64)
         c.pressFullCharge()
         XCTAssertEqual(read(), 100)
         settings.chargeControlEnabled = false
@@ -1561,11 +1561,6 @@ final class ChargeControllerTests: XCTestCase {
         XCTAssertFalse(heat.contains("Limits other than"), heat)
 
         settings.chargePauseWhenHotEnabled = false
-        settings.chargeHoldDuringSleep = true
-        c.willSleep()
-        let asleep = ChargeControlFeature.statusText(c.status)
-        XCTAssertTrue(asleep.contains("sleeps") && asleep.contains("63%"), asleep)
-        c.didWake()
 
         settings.chargeDriftEnabled = true
         battery = Self.state(80)
@@ -1588,9 +1583,8 @@ final class ChargeControllerTests: XCTestCase {
         clientToMake = spy
         helper.available = false
         settings.chargeDriftEnabled = true
-        settings.chargeHoldDuringSleep = true
         let c = make()
-        for limit in stride(from: 20, through: 100, by: 7) {
+        for limit in stride(from: 50, through: 100, by: 7) {
             settings.chargeLimit = limit
             for percent in [15, limit - 3, limit, limit + 4, 99] {
                 battery = Self.state(max(1, min(100, percent)))
@@ -3314,20 +3308,23 @@ final class ChargeControllerTests: XCTestCase {
 
     // ── Sleep ───────────────────────────────────────────────────────────────
 
-    func testWakeReappliesDecision() {
-        settings.chargeHoldDuringSleep = true
+    /// There is no hold for sleep: a battery at 63% is not held there. The Mac sleeps with the person's limit in force,
+    /// so it charges towards it, and wakes to the same decision.
+    func testSleepingDoesNotHoldTheBatteryWhereItIs() {
         battery = Self.state(63)
         let c = make()
         XCTAssertEqual(client.limitCalls, [80])
         c.willSleep()
-        XCTAssertEqual(c.lastDecision?.reason, .sleeping)
-        XCTAssertEqual(helper.commands, [.setChargeLimit(63)], "the charge was not held where it was")
+        XCTAssertEqual(c.lastDecision?.reason, .limit)
+        XCTAssertEqual(c.lastDecision?.osLimit, 80)
+        XCTAssertTrue(helper.commands.isEmpty, "the charge was held where it was: \(helper.commands)")
+        XCTAssertEqual(client.state?.mclLimit, 80)
         c.didWake()
         XCTAssertEqual(c.lastDecision?.reason, .limit)
-        XCTAssertEqual(client.limitCalls, [80, 80])
+        XCTAssertEqual(client.state?.mclLimit, 80)
     }
 
-    /// Whatever Hold Level During Sleep says, a running discharge is stopped and the answer awaited before
+    /// A running discharge is stopped and the answer awaited before
     /// `willSleep` returns: nothing watches the floor while the Mac sleeps. A manual drain does not come back.
     func testSleepStopsADischargeBeforeReturning() {
         battery = Self.state(90)
@@ -3338,23 +3335,6 @@ final class ChargeControllerTests: XCTestCase {
         XCTAssertFalse(c.isDrainRequested)
         c.didWake()
         XCTAssertEqual(discharges(helper.commands), [80], "a manual drain came back after the wake")
-    }
-
-    /// The sleep hold is in force before sleep is allowed: a limit only the helper can set is waited for (within
-    /// the same 2 s as the stop), not sent and left on its way.
-    func testTheSleepHoldIsInForceBeforeSleepIsAllowed() {
-        settings.chargeHoldDuringSleep = true
-        battery = Self.state(63)
-        helper.landsOn = client
-        let c = make()
-        XCTAssertEqual(client.state?.mclLimit, 80)
-        helper.deferReplies = true
-        c.willSleep()
-        XCTAssertEqual(client.state?.mclLimit, 63, "the sleep hold was still on its way when sleep was allowed")
-        XCTAssertEqual(helper.waited, [.setChargeLimit(63)])
-        helper.flushReplies()
-        c.didWake()
-        XCTAssertEqual(client.state?.mclLimit, 80)
     }
 
     func testAutomaticDrainResumesAfterWake() {
@@ -3663,7 +3643,7 @@ final class ChargeControllerTests: XCTestCase {
     /// What the helper is actually running, not what was asked for: nil until it says yes, and still there until it
     /// says the stop worked. Each change is announced, though the status itself does not change.
     func testTheDischargeInForceIsWhatTheHelperAccepted() {
-        settings.chargeLimit = 40
+        settings.chargeLimit = 60
         battery = Self.state(90)
         let c = make()
         var heard = 0
@@ -3673,12 +3653,12 @@ final class ChargeControllerTests: XCTestCase {
         XCTAssertNil(c.dischargeInForce, "booked before the helper answered")
         var before = heard
         helper.flushReplies()
-        XCTAssertEqual(c.dischargeInForce, 40)
+        XCTAssertEqual(c.dischargeInForce, 60)
         XCTAssertGreaterThan(heard, before, "nobody was told the discharge started")
 
         helper.deferReplies = true
         c.pressDrain()   // cancel
-        XCTAssertEqual(c.dischargeInForce, 40, "the discharge runs until the helper says it stopped")
+        XCTAssertEqual(c.dischargeInForce, 60, "the discharge runs until the helper says it stopped")
         before = heard
         helper.flushReplies()
         XCTAssertNil(c.dischargeInForce)
@@ -3765,25 +3745,6 @@ final class ChargeControllerTests: XCTestCase {
         }
         c.pressFullCharge()
         XCTAssertEqual(switchAtSend, [true], "Charge to Full ended into a limit the helper set while the switch was off")
-        XCTAssertEqual(client.state, NativeChargeState(mclEnabled: true, mclLimit: 63, optimizedChargingEnabled: false))
-    }
-
-    /// Going to sleep at a limit of 100 with a hold at the current charge: the waited send must find the switch on, or
-    /// the Mac sleeps with nothing held (no tick runs asleep to put it right).
-    func testTheSleepHoldAfter100HasTheSwitchOnBeforeTheWaitedSend() {
-        settings.chargeLimit = 100
-        settings.chargeHoldDuringSleep = true
-        battery = Self.state(63)
-        helper.landsOn = client
-        let c = make()
-        client.state?.mclEnabled = false   // macOS, at 100
-        var switchAtSend: [Bool?] = []
-        helper.beforeSend = { [client] in
-            if case .setChargeLimit = $0 { switchAtSend.append(client?.state?.mclEnabled) }
-        }
-        c.willSleep()
-        XCTAssertEqual(helper.waited, [.setChargeLimit(63)])
-        XCTAssertEqual(switchAtSend, [true], "the Mac was let go to sleep with the limit's switch off")
         XCTAssertEqual(client.state, NativeChargeState(mclEnabled: true, mclLimit: 63, optimizedChargingEnabled: false))
     }
 
@@ -4632,21 +4593,6 @@ final class ChargeControllerTests: XCTestCase {
         XCTAssertEqual(c.lastDecision?.osLimit, 87)
         XCTAssertEqual(client.state, on(87))
         XCTAssertTrue(client.history[mark...].allSatisfy { $0.mclLimit >= 87 }, "\(client.history[mark...])")
-    }
-
-    /// And Hold Level During Sleep at a limit of 100: the waited send finds the limit already at or above the hold.
-    func testHoldLevelDuringSleepAfter100NeverHoldsBelowTheHold() {
-        settings.chargeLimit = 100
-        settings.chargeHoldDuringSleep = true
-        helper.landsOn = client
-        battery = Self.state(93)
-        let c = make()
-        XCTAssertEqual(client.state?.mclEnabled, false)
-        let mark = client.history.count
-        c.willSleep()
-        XCTAssertEqual(helper.waited, [.setChargeLimit(93)])
-        XCTAssertEqual(client.state, on(93))
-        XCTAssertTrue(client.history[mark...].allSatisfy { $0.mclLimit >= 93 }, "\(client.history[mark...])")
     }
 
     /// Putting macOS back: a record with the switch on and limit v ends at exactly "on, v", whichever route sets v,

@@ -153,9 +153,9 @@ final class ChargeScheduleSectionTests: XCTestCase {
             XCTAssertEqual(f.scheduleTimePickers[day].accessibilityLabel(), "\(names[day]): Ready By time")
             XCTAssertEqual(f.scheduleTimePickers[day].datePickerElements, .hourMinute)
         }
-        XCTAssertEqual(f.scheduleNoteLabel.stringValue, "Each day starts at midnight. A day with a lower limit than the day "
-                       + "before starts earlier, an hour for every 10% lower, so the battery has time to come down. A day "
-                       + "with a Ready By time starts when Ready By begins working towards that time.")
+        XCTAssertEqual(f.scheduleNoteLabel.stringValue, "A day with a Ready By time starts at that time; a day without one "
+                       + "starts at midnight. Its limit is in force from then until the next day starts. Ready By starts "
+                       + "charging early enough to be at its day's limit by its time.")
     }
 
     func testTheSummaryHasTheSentenceAboutTheWeek() {
@@ -179,10 +179,10 @@ final class ChargeScheduleSectionTests: XCTestCase {
         XCTAssertEqual(popup.indexOfSelectedItem, 0)
     }
 
-    func testTheLimitsAreTwentyToAHundredInFives() {
+    func testTheLimitsAreFiftyToAHundredInFives() {
         let f = make()
         let titles = f.scheduleLimitPopups[monday].itemTitles
-        XCTAssertEqual(Array(titles.dropFirst()), stride(from: 20, through: 100, by: 5).map { "\($0)%" })
+        XCTAssertEqual(Array(titles.dropFirst()), stride(from: 50, through: 100, by: 5).map { "\($0)%" })
         XCTAssertTrue(titles[0].hasPrefix("Default ("), titles[0])
     }
 

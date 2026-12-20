@@ -316,9 +316,8 @@ public enum FanDaemon {
     /// writes nothing), for Ultra Low Power Mode. A helper that speaks 3 closes the connection on a command it does not
     /// know, with the same consequences, so the app sends these only to a helper that has said 4. Nothing a helper at 2 or 3 serves is changed: the version is a plain increasing number, and the
     /// app asks "does it speak at least N" of each feature.
-    /// 5: no new command. `scheduleChargeLimit` takes a moment up to 17 hours ahead where it took 13, for Ready By's
-    /// window of 16 hours. A helper that says less refuses a plan further off than 13 hours, so with one the app keeps
-    /// the window at 12 (`ChargePolicy.readyByWindowWithAnOlderHelper`).
+    /// 5: no new command. `scheduleChargeLimit` takes a moment up to 17 hours ahead where it took 13. A helper that
+    /// says less refuses a plan further off than 13 hours, and the app then charges to the limit for that sleep.
     /// 6: adds `setLeasedTarget` (a fan target the helper hands back by itself, fans only, unless it is renewed) and
     /// `releaseFans` (fans only, the charger and Low Power Mode left alone), for fan curves. A helper that speaks 5
     /// closes the connection on a command it does not know, which hands the fans back; the app sends these only to a

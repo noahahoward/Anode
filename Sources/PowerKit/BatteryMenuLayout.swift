@@ -16,6 +16,8 @@ public enum BatteryMenuLayout {
         /// Anode's: the gear at the right end of the title line, and the charge limit slider row.
         case gear
         case chargeLimit
+        /// Under the charge limit row: what Charge Control is doing (`BatteryMenuModel.ChargeLimit.status`).
+        case chargeStatus
     }
 
     public struct LaidOutRow: Equatable {
@@ -62,7 +64,12 @@ public enum BatteryMenuLayout {
             add(.heading(chargeLimitTitle(chargeLimit.limit)), y: headingY, h: M.headingHeight)
             let rowY = headingY + M.headingHeight + M.appsFirstRowGapBelowHeading
             add(.chargeLimit, y: rowY, h: M.chargeRowHeight)
-            y = rowY + M.chargeRowHeight + M.dividerGapBelowRows
+            y = rowY + M.chargeRowHeight
+            if chargeLimit.status != nil {
+                add(.chargeStatus, y: y + M.chargeStatusGap, h: M.powerSourceHeight)
+                y += M.chargeStatusGap + M.powerSourceHeight
+            }
+            y += M.dividerGapBelowRows
             add(.divider, y: y, h: 1)
         }
         if !model.energyApps.isEmpty {

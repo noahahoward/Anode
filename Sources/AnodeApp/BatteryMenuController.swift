@@ -51,7 +51,13 @@ protocol ChargeLimiting: AnyObject {
     func pressTopUp()
     /// Starts Hard Drain, or stops it when it runs.
     func pressHardDrain()
+    /// What Charge Control is doing, in a few words; nil for no line.
+    var statusText: String? { get }
     func observe(_ changed: @escaping () -> Void) -> AnyObject
+}
+
+extension ChargeLimiting {
+    var statusText: String? { nil }
 }
 
 /// The box a hold of the minus button brings up.
@@ -155,7 +161,7 @@ final class BatteryMenuController {
         if let charge, settings.chargeControlEnabled {
             m.chargeLimit = .init(limit: charge.limit, range: charge.range, softDrainRunning: charge.softDrainRunning,
                                   hardDrainRunning: charge.hardDrainRunning, topUpRunning: charge.topUpRunning,
-                                  canTopUp: charge.canTopUp || charge.topUpRunning)
+                                  canTopUp: charge.canTopUp || charge.topUpRunning, status: charge.statusText)
         }
         return m
     }

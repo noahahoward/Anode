@@ -388,6 +388,8 @@ final class BatteryMenuContentView: NSView {
             v.onPressDrain = { [weak self] in self?.controller?.pressMinus() }
             v.onHoldDrain = { [weak self] in self?.controller?.holdMinus() }
             addSubview(v)
+        case .chargeStatus:
+            addSubview(label(model.chargeLimit?.status ?? "", f, size: 12, weight: .regular, color: Self.secondary))
         case .footer:
             let b = FooterRow(frame: f.insetBy(dx: -BatteryRow.lead, dy: 0), title: Self.settingsTitle)
             b.onPick = { [weak self] in self?.controller?.pressSettings() }

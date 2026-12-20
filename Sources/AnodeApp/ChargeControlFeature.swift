@@ -15,11 +15,13 @@ final class ChargeControlFeature: BetaFeature {
 
     let title = "Charge Control"
     let summary = "Holds the battery at a charge limit you choose, and can drain it down to the limit while the Mac stays "
-                + "plugged in. The limit applies while Anode is running, and is lifted when Anode quits, unless "
+                + "plugged in. Whatever is set, a Mac on its charger always charges to at least "
+                + "\(ChargePolicy.safetyFloor)%: nothing holds or drains it below that. The limit applies while "
+                + "Anode is running, and is lifted when Anode quits, unless "
                 + "another account's Anode is holding one. While Charge Control is on, Anode turns off Optimized "
                 + "Battery Charging, and puts it back as it was when you turn Charge Control off or quit. Draining "
                 + "needs the Anode helper, and so does holding the charge anywhere but 80, 85, 90, 95 or 100%, whether "
-                + "for your limit, Pause When Hot, Drift Below the Limit or Hold Level During Sleep. Ready By holds the "
+                + "for your limit, Pause When Hot or Drift Below the Limit. Ready By holds the "
                 + "battery, at a level it first lets it come down to, and charges it to the limit by a time you "
                 + "choose, waking the Mac if it has to; it needs the Anode helper. Any day of the week can also be "
                 + "given a limit and a time of its own (By Day of the Week). Quit Anode before "
@@ -58,7 +60,6 @@ final class ChargeControlFeature: BetaFeature {
     let heatLabel = NSTextField(labelWithString: "")
     let heatStepper = ChargeControlFeature.makeStepper(Settings.chargeMaxTemperatureRange.lowerBound,
                                                        Settings.chargeMaxTemperatureRange.upperBound)
-    let sleepCheckbox = NSButton(checkboxWithTitle: "Hold Level During Sleep", target: nil, action: nil)
     let drainAutomaticallyCheckbox = NSButton(checkboxWithTitle: "Soft Drain Automatically Above the Limit", target: nil, action: nil)
     let readyByCheckbox = NSButton(checkboxWithTitle: "Ready By", target: nil, action: nil)
     /// The time of day, hours and minutes, in the person's own format (12 or 24 hour, as their Mac shows it).
@@ -203,24 +204,23 @@ final class ChargeControlFeature: BetaFeature {
     static let holdNeedsHelperTip = "Without the Anode helper it can pause only at 80, 85, 90, 95 or 100%, and the "
         + "Mac charges on to the next of those."
 
-    static let readyByTip = "While the Mac is on the charger, charge to \(ChargePolicy.readyByBelowLimit)% below the "
-        + "limit (80% for a limit of 100%) and hold there until it has to charge to be at the limit by this time every "
-        + "day. It only waits when that time is within the next 16 hours (12 until the Anode helper has been updated), "
-        + "and never below 30%. Needs the Anode helper."
+    static let readyByTip = "Be at the limit by this time. When the charger is plugged in, Anode measures it for 90 seconds, "
+        + "holds the battery at the Hold No Higher Than level, and starts charging at this time less the time the charge "
+        + "takes and an hour. After this time it stays at the limit. Asleep or awake makes no difference. Never below "
+        + "\(ChargePolicy.readyByFloor)%. Needs the Anode helper."
     /// What the second line of Ready By does, and the one thing about it that is not obvious: how fast it goes.
-    static let readyByLowerTip = "While Ready By waits, a battery above this level is not charged: the charger supplies "
-        + "nothing and the Mac runs from the battery until it has come down to this level, where it is then held. "
-        + "The wait is spent at a lower charge, which a battery keeps better. It comes down only as fast as the Mac "
-        + "uses power, so slowly while the Mac sleeps. Below it, the battery is charged to this level or to "
-        + "\(ChargePolicy.readyByBelowLimit)% below the limit, whichever is lower. Switched off, a battery above "
-        + "\(ChargePolicy.readyByBelowLimit)% below the limit is held wherever it is."
+    static let readyByLowerTip = "From the plug-in until Ready By starts charging, the battery is held at this level: "
+        + "charged up to it, or, above it, the charger supplies nothing and the Mac runs from the battery until it has "
+        + "come down to it. It comes down only as fast as the Mac uses power, so slowly while the Mac sleeps. Switched "
+        + "off, the battery is held \(ChargePolicy.readyByBelowLimit)% below the limit, or where it is when it is above "
+        + "that."
     static func readyByLowerText(level: Int) -> String { "\(level)%" }
 
     static let scheduleTip = "Give any day of the week its own limit and Ready By time. Days left on Default use the limit "
         + "and Ready By above."
-    static let scheduleNote = "Each day starts at midnight. A day with a lower limit than the day before starts earlier, an "
-        + "hour for every 10% lower, so the battery has time to come down. A day with a Ready By time starts when Ready By "
-        + "begins working towards that time."
+    static let scheduleNote = "A day with a Ready By time starts at that time; a day without one starts at midnight. Its "
+        + "limit is in force from then until the next day starts. Ready By starts charging early enough to be at its "
+        + "day's limit by its time."
     /// The limits a day's popup offers besides Default.
     static let scheduleLimitSteps: [Int] = Array(stride(from: Settings.chargeLimitRange.lowerBound,
                                                        through: Settings.chargeLimitRange.upperBound, by: 5))
@@ -242,6 +242,15 @@ final class ChargeControlFeature: BetaFeature {
         var dischargeInForce: Int?
         /// A drain ended moments ago with the cable in, and macOS may still show "not charging".
         var reconnecting = false
+        /// Ready By's start still to come (`ChargeController.pendingReadyBy`).
+        var readyByNext: PendingStart?
+    }
+
+    /// When Ready By starts charging, to what, and for when.
+    struct PendingStart: Equatable {
+        var start: Date
+        var limit: Int
+        var by: Date
     }
 
     /// The status line. macOS's limit is a ceiling, so the words say where the charge is against it: "charging to"
@@ -261,13 +270,19 @@ final class ChargeControlFeature: BetaFeature {
             if d.dischargeTo != nil { return "Starting to drain\u{2026}" }
             if !facts.cablePresent { return "On battery; charging stops at \(limit)%" }
             if let r = d.readyBy { return readyByText(d, r, facts, time: time) }
-            guard let p = facts.percent else { return "Charging stops at \(limit)% (\(why))" }
+            // A Ready By start still to come for a battery that is not held for it: said after what happens now.
+            var next = ""
+            if let n = facts.readyByNext, n.limit != limit {
+                next = n.limit > limit ? "; charging to \(n.limit)% from \(time(n.start)) for \(time(n.by))"
+                                       : "; \(n.limit)% from \(time(n.start))"
+            }
+            guard let p = facts.percent else { return "Charging stops at \(limit)% (\(why))" + next }
             if p < limit {
                 // Measured: after a drain macOS shows "not charging" for about a minute. Nothing is wrong.
-                return facts.reconnecting ? "Reconnecting the charger\u{2026}" : "Charging to \(limit)% (\(why))"
+                return (facts.reconnecting ? "Reconnecting the charger\u{2026}" : "Charging to \(limit)% (\(why))") + next
             }
-            if p == limit { return "Holding \(limit)% (\(why))" }
-            return "Not charging: \(p)% is above \(limit)% (\(why))"
+            if p == limit { return "Holding \(limit)% (\(why))" + next }
+            return "Not charging: \(p)% is above \(limit)% (\(why))" + next
         }
     }
 
@@ -290,6 +305,46 @@ final class ChargeControlFeature: BetaFeature {
         return "Holding at \(d.osLimit)% until \(time(raiseAt)), then charging to \(by)"
     }
 
+    /// The Battery menu's line under the charge limit: what Charge Control is doing now, and what comes next, in as few
+    /// words as fit the menu ("Holding at 80% · charging at 5:12 AM", "Draining to 80% · charging at 5:12 AM",
+    /// "Charging to 100% by 6:45 AM"). nil while it is off or has nothing to say yet.
+    static func menuStatusText(_ s: ChargeStatus, _ facts: Facts, hardDrain: Bool = false,
+                               time: (Date) -> String = { ChargeControlFeature.shortTime($0) }) -> String? {
+        let d: ChargeDecision
+        switch s {
+        case .off: return nil
+        case .unavailable(let why), .needsHelper(let why), .refused(let why), .warning(let why), .waiting(let why):
+            return why
+        case .active(let decision): d = decision
+        }
+        let limit = d.osLimit
+        if hardDrain { return "Hard Drain: running the battery down" }
+        if let running = facts.dischargeInForce { return "Draining to \(running)%" }
+        if d.dischargeTo != nil { return "Starting to drain\u{2026}" }
+        if !facts.cablePresent { return "On battery \u{00B7} charging stops at \(limit)%" }
+        let p = facts.percent
+        func now(_ level: Int, _ verb: String = "Holding at") -> String {
+            guard let p else { return "\(verb) \(level)%" }
+            if p > level + 1 { return "Draining to \(level)%" }
+            if p + 1 < level { return facts.reconnecting ? "Reconnecting the charger\u{2026}" : "Charging to \(level)%" }
+            return "\(verb) \(level)%"
+        }
+        if let r = d.readyBy {
+            if r.measuring { return "Measuring the charger\u{2026}" }
+            guard let at = r.raiseAt else { return "Charging to \(r.raiseTo)% by \(time(r.by))" }
+            return now(limit) + " \u{00B7} charging at \(time(at))"
+        }
+        let head: String
+        switch d.reason {
+        case .heat: head = "Paused for heat at \(limit)%"
+        case .fullCharge: head = "Topping up to \(limit)%"
+        case .drift: head = now(limit, "Resting at")
+        default: head = now(limit, "At")
+        }
+        if let n = facts.readyByNext, n.limit > limit { return head + " \u{00B7} to \(n.limit)% at \(time(n.start))" }
+        return head
+    }
+
     /// A time of day in the person's own short format: "7:00 AM" on a Mac set to 12 hours in the US, "07:00" on one set
     /// to 24. `locale` and `timeZone` are parameters for the tests.
     static func shortTime(_ date: Date, locale: Locale = .autoupdatingCurrent,
@@ -308,7 +363,6 @@ final class ChargeControlFeature: BetaFeature {
         case .limit: return "your limit"
         case .fullCharge: return "Charge to Full"
         case .heat: return "Pause When Hot"
-        case .sleeping: return "sleeping"
         case .drift: return "drifting"
         case .draining: return "draining"
         case .drained: return "drained"
@@ -432,10 +486,6 @@ final class ChargeControlFeature: BetaFeature {
         heatCheckbox.toolTip = Self.heatTip + Self.holdNeedsHelperTip
         heatStepper.target = self
         heatStepper.action = #selector(heatStepped)
-        sleepCheckbox.target = self
-        sleepCheckbox.action = #selector(sleepToggled)
-        sleepCheckbox.toolTip = "While the Mac sleeps on the adapter, the charge stays where it was. "
-            + Self.holdNeedsHelperTip
         readyByCheckbox.target = self
         readyByCheckbox.action = #selector(readyByToggled)
         readyByCheckbox.toolTip = Self.readyByTip
@@ -469,7 +519,7 @@ final class ChargeControlFeature: BetaFeature {
         scheduleCheckbox.target = self
         scheduleCheckbox.action = #selector(scheduleToggled)
         scheduleCheckbox.toolTip = Self.scheduleTip
-        rows = [limitRow, buttonRow, driftRow, heatRow, sleepCheckbox, drainAutomaticallyCheckbox, readyByRow,
+        rows = [limitRow, buttonRow, driftRow, heatRow, drainAutomaticallyCheckbox, readyByRow,
                 readyByLowerRow, scheduleCheckbox, scheduleGrid, scheduleNoteLabel, readyByNoteLabel]
 
         let column = NSStackView(views: [enableCheckbox] + rows + [statusLabel, installButton, installNoteLabel])
@@ -479,7 +529,7 @@ final class ChargeControlFeature: BetaFeature {
 
         let keys = [Settings.Key.chargeControlEnabled, Settings.Key.chargeLimit, Settings.Key.chargeDriftEnabled,
                     Settings.Key.chargeDriftGap, Settings.Key.chargePauseWhenHotEnabled,
-                    Settings.Key.chargeMaxTemperatureC, Settings.Key.chargeHoldDuringSleep,
+                    Settings.Key.chargeMaxTemperatureC,
                     Settings.Key.chargeDrainAutomatically, Settings.Key.chargeReadyByEnabled,
                     Settings.Key.chargeReadyByMinutes, Settings.Key.chargeReadyByLowerEnabled,
                     Settings.Key.chargeReadyByHoldAtMost, Settings.Key.chargeScheduleEnabled,
@@ -594,7 +644,6 @@ final class ChargeControlFeature: BetaFeature {
     @objc private func driftGapStepped() { settings.chargeDriftGap = driftStepper.integerValue }
     @objc private func heatToggled() { settings.chargePauseWhenHotEnabled = heatCheckbox.state == .on }
     @objc private func heatStepped() { settings.chargeMaxTemperatureC = heatStepper.doubleValue.rounded() }
-    @objc private func sleepToggled() { settings.chargeHoldDuringSleep = sleepCheckbox.state == .on }
     @objc private func drainAutomaticallyToggled() { settings.chargeDrainAutomatically = drainAutomaticallyCheckbox.state == .on }
     @objc private func readyByToggled() {
         // The time first, so that Ready By is never switched on for a time the picker no longer shows. The box is
@@ -734,8 +783,6 @@ final class ChargeControlFeature: BetaFeature {
         heatLabel.stringValue = Self.heatText(maxC: settings.chargeMaxTemperatureC)
         heatLabel.textColor = usable && heat ? .labelColor : .disabledControlTextColor
 
-        sleepCheckbox.state = settings.chargeHoldDuringSleep ? .on : .off
-        sleepCheckbox.isEnabled = usable
         drainAutomaticallyCheckbox.state = settings.chargeDrainAutomatically ? .on : .off
         drainAutomaticallyCheckbox.isEnabled = usable
         readyByCheckbox.state = settings.chargeReadyByEnabled ? .on : .off
@@ -767,6 +814,7 @@ final class ChargeControlFeature: BetaFeature {
         readyByNoteLabel.stringValue = readyByNote ? ChargeController.readyByNeedsNewerHelperText : ""
         readyByNoteLabel.isHidden = !readyByNote
         var facts = Facts(percent: percent, cablePresent: cable, dischargeInForce: c?.dischargeInForce)
+        facts.readyByNext = c?.pendingReadyBy
         if let left = c?.chargerReconnectTimeLeft() {
             facts.reconnecting = true
             redraw(after: left)

@@ -46,22 +46,35 @@ final class ChargeScheduleTests: XCTestCase {
         XCTAssertNil(ChargeSchedule().resolve(now: now, calendar: cal, defaults: off).readyBy)
     }
 
-    /// The owner's question: Tuesday at 100 and Wednesday at 80. At 10% an hour, 20 points take two hours, so from
-    /// 22:00 on Tuesday the limit is Wednesday's.
-    func testALowerLimitTakesOverAnHourEarlierForEveryTenPoints() {
+    /// One event a day and nothing else: a day with a Ready By time starts at that time, a day without one at its
+    /// midnight, and the limit in force is the latest event's. A lower day does not take over early, and nothing depends
+    /// on how far off the next time is.
+    func testEveryDayStartsAtItsOneEvent() {
         var week = ChargeSchedule()
         week[wed] = .init(limit: 80, readyBy: .off)
-        let before = week.resolve(now: at("2026-12-08T21:59:00Z"), calendar: cal, defaults: own)
+        // Tuesday evening: Tuesday's 6:45 was the latest event. Wednesday has no time, so its midnight comes next, and
+        // the next Ready By time is Thursday's.
+        let before = week.resolve(now: at("2026-12-08T23:59:00Z"), calendar: cal, defaults: own)
         XCTAssertEqual(before.limit, 100)
         XCTAssertEqual(before.limitDay, tue)
-        XCTAssertEqual(before.nextChange, .init(at: at("2026-12-08T22:00:00Z"), limit: 80))
-        let after = week.resolve(now: at("2026-12-08T22:00:00Z"), calendar: cal, defaults: own)
+        XCTAssertEqual(before.lastEventAt, at("2026-12-08T06:45:00Z"))
+        XCTAssertEqual(before.nextChange, .init(at: at("2026-12-09T00:00:00Z"), limit: 80))
+        XCTAssertEqual(before.readyBy, at("2026-12-10T06:45:00Z"))
+        XCTAssertFalse(before.readyByIsNext, "Wednesday's midnight comes first")
+        // Wednesday from midnight, all day.
+        let after = week.resolve(now: at("2026-12-09T00:00:00Z"), calendar: cal, defaults: own)
         XCTAssertEqual(after.limit, 80)
-        XCTAssertEqual(after.limitDay, wed, "the limit in force is Wednesday's")
+        XCTAssertEqual(after.limitDay, wed)
+        XCTAssertEqual(after.lastEventAt, at("2026-12-09T00:00:00Z"))
         XCTAssertNil(after.nextChange)
-        XCTAssertEqual(ChargeSchedule.comingDownPerHour, 10)
-        // And it stays Wednesday's through Wednesday.
-        XCTAssertEqual(week.resolve(now: at("2026-12-09T15:00:00Z"), calendar: cal, defaults: own).limit, 80)
+        XCTAssertTrue(after.readyByIsNext)
+        XCTAssertEqual(week.resolve(now: at("2026-12-09T23:00:00Z"), calendar: cal, defaults: own).limit, 80)
+        // Thursday's day starts at its Ready By time, not at midnight.
+        XCTAssertEqual(week.resolve(now: at("2026-12-10T06:44:00Z"), calendar: cal, defaults: own).limit, 80)
+        let thursday = week.resolve(now: at("2026-12-10T06:45:00Z"), calendar: cal, defaults: own)
+        XCTAssertEqual(thursday.limit, 100)
+        XCTAssertEqual(thursday.limitDay, 3)
+        XCTAssertEqual(thursday.readyBy, at("2026-12-11T06:45:00Z"))
     }
 
     /// A higher limit has nothing to come down: it takes over at midnight.
@@ -131,7 +144,7 @@ final class ChargeScheduleTests: XCTestCase {
         let text = #"{"days":[{"limit":5,"readyBy":{"at":{"_0":5000}}},{"limit":150,"readyBy":{"off":{}}}]}"#
         let week = try JSONDecoder().decode(ChargeSchedule.self, from: Data(text.utf8))
         XCTAssertEqual(week.days.count, 7, "seven days, the missing ones Default")
-        XCTAssertEqual(week[mon].limit, 20)
+        XCTAssertEqual(week[mon].limit, 50)
         XCTAssertEqual(week[mon].readyBy, .at(1439))
         XCTAssertEqual(week[tue].limit, 100)
         XCTAssertTrue(week[sun].isDefault)

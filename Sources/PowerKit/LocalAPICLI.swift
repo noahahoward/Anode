@@ -41,7 +41,7 @@ public enum LocalAPICLI {
       info | status | battery | charger | system | metrics | charge | keep-awake | settings
                                       print what Anode knows, as JSON
       apps [--limit N]                the apps using the most power
-      set charge-limit N              the charge limit, 20 to 100
+      set charge-limit N              the charge limit, 50 to 100
       set charge-full on|off          Charge to Full
       set soft-drain on|off           Soft Drain to Limit
       set ready-by HH:MM|off          Ready By, 24-hour

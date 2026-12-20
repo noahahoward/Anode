@@ -22,6 +22,10 @@ final class LiveChargeLimit: ChargeLimiting {
     func pressSoftDrain() { controller.pressDrain() }
     func pressTopUp() { controller.pressFullCharge() }
     func pressHardDrain() { controller.pressHardDrain() }
+    var statusText: String? {
+        ChargeControlFeature.menuStatusText(controller.status, controller.statusFacts(),
+                                            hardDrain: controller.isHardDrainRequested)
+    }
 
     func observe(_ changed: @escaping () -> Void) -> AnyObject {
         [controller.observeChanges(changed), settings.observe(Settings.Key.chargeLimit, changed),

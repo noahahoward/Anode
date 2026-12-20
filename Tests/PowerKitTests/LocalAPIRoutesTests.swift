@@ -89,11 +89,11 @@ final class LocalAPIRoutesTests: XCTestCase {
     }
 
     func testBadLimitsAreRefused() {
-        for body in [#"{"percent":19}"#, #"{"percent":101}"#, #"{"percent":"80"}"#, #"{"percent":80.5}"#,
+        for body in [#"{"percent":19}"#, #"{"percent":49}"#, #"{"percent":101}"#, #"{"percent":"80"}"#, #"{"percent":80.5}"#,
                      #"{"percent":true}"#, #"{}"#, "[80]", ""] {
             XCTAssertEqual(refusal(route("PUT", "/v1/charge/limit", body: body))?.code, "bad_request", body)
         }
-        XCTAssertEqual(succeeds(route("PUT", "/v1/charge/limit", body: #"{"percent":20}"#)), .setChargeLimit(percent: 20))
+        XCTAssertEqual(succeeds(route("PUT", "/v1/charge/limit", body: #"{"percent":50}"#)), .setChargeLimit(percent: 50))
         XCTAssertEqual(succeeds(route("PUT", "/v1/charge/limit", body: #"{"percent":100}"#)), .setChargeLimit(percent: 100))
     }
 

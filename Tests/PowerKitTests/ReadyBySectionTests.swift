@@ -133,17 +133,16 @@ final class ReadyBySectionTests: XCTestCase {
                                                       timeZone: Calendar.autoupdatingCurrent.timeZone))
     }
 
-    /// The tip says what a person needs to know: it charges to 20% below the limit and holds there, it waits only when
-    /// the time is within the next 16 hours (12 with a helper that has not been updated), and never below 30%.
-    func testTheTipSaysTheLevelTheWindowAndTheFloor() {
+    /// The tip says what a person needs to know: it measures the charger, holds, starts early by the charge and an hour,
+    /// stays at the limit after the time, and never goes below 50%.
+    func testTheTipSaysTheHoldTheStartAndTheFloor() {
         let tip = ChargeControlFeature.readyByTip
-        XCTAssertTrue(tip.contains("charge to 20% below the limit"), tip)
-        XCTAssertTrue(tip.contains("within the next 16 hours (12 until the Anode helper has been updated)"), tip)
-        XCTAssertTrue(tip.contains("never below 30%"), tip)
+        XCTAssertTrue(tip.contains("measures it for 90 seconds"), tip)
+        XCTAssertTrue(tip.contains("the time the charge takes and an hour"), tip)
+        XCTAssertTrue(tip.contains("After this time it stays at the limit"), tip)
+        XCTAssertTrue(tip.contains("never below 50%") || tip.contains("Never below 50%"), tip)
         XCTAssertTrue(tip.contains("Anode helper"), tip)
-        XCTAssertEqual(ChargePolicy.readyByWindow, 16 * 3600)
-        XCTAssertEqual(ChargePolicy.readyByWindowWithAnOlderHelper, 12 * 3600)
-        XCTAssertEqual(ChargePolicy.readyByFloor, 30)
+        XCTAssertEqual(ChargePolicy.readyByFloor, 50)
         let f = make()
         XCTAssertEqual(f.readyByCheckbox.toolTip, tip)
         XCTAssertEqual(f.readyByTimePicker.toolTip, tip)
@@ -339,8 +338,8 @@ final class ReadyBySectionTests: XCTestCase {
 
     /// Below the level it holds at, it first charges up to it: plugged in at 25% with a limit of 100, to 80%.
     func testTheLineSaysSoWhileItChargesUpToTheLevelItHolds() {
-        XCTAssertEqual(readyBy(22, holdingAt: 30),
-                       "Charging to 30%, then holding until 5:40 am, then charging to reach 80% by 7:00 am")
+        XCTAssertEqual(readyBy(22, holdingAt: 50),
+                       "Charging to 50%, then holding until 5:40 am, then charging to reach 80% by 7:00 am")
         XCTAssertEqual(readyBy(25, holdingAt: 80, limit: 100),
                        "Charging to 80%, then holding until 5:40 am, then charging to reach 100% by 7:00 am")
     }
@@ -360,14 +359,23 @@ final class ReadyBySectionTests: XCTestCase {
         XCTAssertEqual(tokyo, "14:40")
     }
 
-    /// The section shows it: a held battery on a live controller says what it is waiting for.
+    /// The section shows it: a battery held on a live controller, after a plug-in it saw, says what it is waiting for.
     func testTheSectionShowsTheLineForARealHold() {
+        // The 100 W charger was seen charging a moment ago, so the plug-in holds at once rather than measuring it.
+        var seen = ChargerSpeed()
+        seen.learn(.init(percent: 100, inputW: 1, amperage_mA: 1, fullChargeCapacity_mAh: 5000, ratedWatts: 100,
+                         osLimit: 100), at: clockNow)
+        settings.chargerSpeedRecord = seen.encoded
+        battery = ReadyByControllerTests.plugged(64, ac: false)
         let f = make()
         settings.chargeReadyByEnabled = true
+        battery = ReadyByControllerTests.plugged(64)
+        controller?.tick()
+        settle()
         let line = f.statusLabel.stringValue
         let moment = ChargeControlFeature.shortTime(at("2026-11-13T07:00:00Z"), timeZone: zone)
-        // 16 points at 1% a minute, with 15% and 15 minutes to spare: 33.4 minutes before 7:00.
-        let start = ChargeControlFeature.shortTime(at("2026-11-13T06:26:00Z"), timeZone: zone)
+        // 16 points at 1% a minute, and an hour to spare: 76 minutes before 7:00.
+        let start = ChargeControlFeature.shortTime(at("2026-11-13T05:44:00Z"), timeZone: zone)
         XCTAssertEqual(line, "Holding at 64% until \(start), then charging to reach 80% by \(moment)")
         XCTAssertFalse(f.statusLabel.isHiddenOrHasHiddenAncestor)
     }
@@ -394,7 +402,7 @@ final class ReadyBySectionTests: XCTestCase {
         XCTAssertEqual(f.readyByLowerCheckbox.title, "Hold No Higher Than")
         XCTAssertEqual(f.readyByLowerLabel.stringValue, "80%")
         XCTAssertEqual(f.readyByLowerStepper.integerValue, 80)
-        XCTAssertEqual(f.readyByLowerStepper.minValue, 30)
+        XCTAssertEqual(f.readyByLowerStepper.minValue, 50)
         XCTAssertEqual(f.readyByLowerStepper.maxValue, 95)
         XCTAssertTrue(f.readyByLowerCheckbox.isDescendant(of: try XCTUnwrap(view)))
         XCTAssertEqual(f.readyByLowerCheckbox.toolTip, ChargeControlFeature.readyByLowerTip)
@@ -435,7 +443,7 @@ final class ReadyBySectionTests: XCTestCase {
     }
 
     func testNoWattsAndNoOtherWordsInTheLine() {
-        for text in [readyBy(54), readyBy(60, until: nil), readyBy(22, holdingAt: 30)] {
+        for text in [readyBy(54), readyBy(60, until: nil), readyBy(22, holdingAt: 50)] {
             XCTAssertNil(text.range(of: #"\d\s?W\b"#, options: .regularExpression), text)
             for word in ["watt", "SMC", "MCL", "fullCharge", "readyBy", "schedul"] {
                 XCTAssertFalse(text.localizedCaseInsensitiveContains(word), "\(word) in: \(text)")
@@ -517,7 +525,6 @@ final class ReadyBySectionTests: XCTestCase {
         XCTAssertEqual(f.installButton.toolTip, ChargeControlFeature.installTip)
         for (name, flip) in [("Drift Below the Limit", { self.settings.chargeDriftEnabled = true }),
                              ("Pause When Hot", { self.settings.chargePauseWhenHotEnabled = true }),
-                             ("Hold Level During Sleep", { self.settings.chargeHoldDuringSleep = true }),
                              ("Soft Drain Automatically Above the Limit", { self.settings.chargeDrainAutomatically = true })] {
             flip()
             XCTAssertFalse(f.installButton.isHiddenOrHasHiddenAncestor, "\(name) needs a helper and none is installed")

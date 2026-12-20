@@ -64,7 +64,7 @@ refusal is `409` with `{"error":{"code":…,"message":…}}` and changes nothing
 
 | Call | Body | Refused with |
 |---|---|---|
-| `PUT /v1/charge/limit` | `{"percent":80}` (20–100) | `charge_off`; `needs_helper` for any limit but 80, 85, 90, 95, 100 without the Anode helper |
+| `PUT /v1/charge/limit` | `{"percent":80}` (50–100) | `charge_off`; `needs_helper` for any limit but 80, 85, 90, 95, 100 without the Anode helper |
 | `POST /v1/charge/full` | `{"on":true}` | `charge_off`; `no_charger` |
 | `POST /v1/charge/soft-drain` | `{"on":true}` | `charge_off`; `needs_helper` |
 | `PUT /v1/charge/ready-by` | `{"on":true,"time":"07:00"}` (`time` optional) | `charge_off`; `needs_helper`; `week_on` (the weekly schedule has a Ready By per day) |

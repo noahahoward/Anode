@@ -77,13 +77,13 @@ final class ChargeControlFeatureTests: XCTestCase {
     private func controls(_ f: ChargeControlFeature) -> [NSView] {
         [f.limitLabel, f.limitSlider, f.limitValueLabel, f.drainButton, f.fullChargeButton,
          f.driftCheckbox, f.driftLabel, f.driftStepper, f.heatCheckbox, f.heatLabel, f.heatStepper,
-         f.sleepCheckbox, f.drainAutomaticallyCheckbox, f.readyByCheckbox, f.readyByTimePicker, f.statusLabel]
+         f.drainAutomaticallyCheckbox, f.readyByCheckbox, f.readyByTimePicker, f.statusLabel]
     }
 
     /// The controls a person changes, which `.unavailable` disables.
     private func inputs(_ f: ChargeControlFeature) -> [NSControl] {
         [f.limitSlider, f.drainButton, f.fullChargeButton, f.driftCheckbox, f.driftStepper,
-         f.heatCheckbox, f.heatStepper, f.sleepCheckbox, f.drainAutomaticallyCheckbox, f.readyByCheckbox,
+         f.heatCheckbox, f.heatStepper, f.drainAutomaticallyCheckbox, f.readyByCheckbox,
          f.readyByTimePicker]
     }
 
@@ -98,7 +98,7 @@ final class ChargeControlFeatureTests: XCTestCase {
     func testSliderRangeAndCommitOnRelease() throws {
         let f = make(enabled: true)
         XCTAssertEqual(f.limitLabel.stringValue, "Limit")
-        XCTAssertEqual(f.limitSlider.minValue, 20)
+        XCTAssertEqual(f.limitSlider.minValue, 50)
         XCTAssertEqual(f.limitSlider.maxValue, 100)
         XCTAssertFalse(f.limitSlider.isContinuous, "the limit is written on release, not on every pixel of a drag")
         XCTAssertEqual(f.limitSlider.doubleValue, 80)
@@ -276,7 +276,6 @@ final class ChargeControlFeatureTests: XCTestCase {
         XCTAssertEqual(text(active(100, .fullCharge), plugged(100)), "Holding 100% (Charge to Full)")
         XCTAssertEqual(text(active(63, .drift), plugged(63)), "Holding 63% (drifting)")
         XCTAssertEqual(text(active(57, .heat), plugged(57)), "Holding 57% (Pause When Hot)")
-        XCTAssertEqual(text(active(66, .sleeping), plugged(66)), "Holding 66% (sleeping)")
         XCTAssertEqual(text(active(40, .drained), plugged(40)), "Holding 40% (drained)")
         XCTAssertEqual(text(active(80, .limit), Facts(percent: 70, cablePresent: false)),
                        "On battery; charging stops at 80%")
@@ -396,10 +395,6 @@ final class ChargeControlFeatureTests: XCTestCase {
         XCTAssertEqual(settings.chargeMaxTemperatureC, 41)
         XCTAssertEqual(f.heatLabel.stringValue, "pause at 41 \u{00B0}C")
 
-        XCTAssertEqual(f.sleepCheckbox.title, "Hold Level During Sleep")
-        f.sleepCheckbox.performClick(nil)
-        XCTAssertTrue(settings.chargeHoldDuringSleep)
-
         XCTAssertEqual(f.drainAutomaticallyCheckbox.title, "Soft Drain Automatically Above the Limit")
         f.drainAutomaticallyCheckbox.performClick(nil)
         XCTAssertTrue(settings.chargeDrainAutomatically)
@@ -421,7 +416,6 @@ final class ChargeControlFeatureTests: XCTestCase {
         settings.chargeDriftGap = 12
         settings.chargePauseWhenHotEnabled = true
         settings.chargeMaxTemperatureC = 42.5
-        settings.chargeHoldDuringSleep = true
         settings.chargeDrainAutomatically = true
 
         XCTAssertEqual(f.limitSlider.doubleValue, 63)
@@ -433,7 +427,6 @@ final class ChargeControlFeatureTests: XCTestCase {
         XCTAssertEqual(f.heatCheckbox.state, .on)
         XCTAssertTrue(f.heatStepper.isEnabled)
         XCTAssertEqual(f.heatLabel.stringValue, "pause at 42.5 \u{00B0}C", "a stored half degree is shown as stored")
-        XCTAssertEqual(f.sleepCheckbox.state, .on)
         XCTAssertEqual(f.drainAutomaticallyCheckbox.state, .on)
     }
 
@@ -441,16 +434,16 @@ final class ChargeControlFeatureTests: XCTestCase {
 
     /// Ruling 3: the line changes when the controller's status does, without a refresh and without the 30 s tick.
     func testStatusLineFollowsTheController() throws {
-        settings.chargeLimit = 40
+        settings.chargeLimit = 60
         let f = make(enabled: true)
         let c = try XCTUnwrap(controller)
-        XCTAssertEqual(f.statusLabel.stringValue, "Not charging: 70% is above 40% (your limit)")
+        XCTAssertEqual(f.statusLabel.stringValue, "Not charging: 70% is above 60% (your limit)")
         c.pressDrain()   // as the menu would: the section is not told
-        XCTAssertEqual(f.statusLabel.stringValue, "Draining to 40% on the adapter")
+        XCTAssertEqual(f.statusLabel.stringValue, "Draining to 60% on the adapter")
         XCTAssertEqual(f.drainButton.title, "Stop Soft Drain")
-        battery = ChargeControllerTests.state(40)
+        battery = ChargeControllerTests.state(60)
         c.tick()
-        XCTAssertEqual(f.statusLabel.stringValue, "Holding 40% (drained)")
+        XCTAssertEqual(f.statusLabel.stringValue, "Holding 60% (drained)")
         XCTAssertEqual(f.drainButton.title, "Soft Drain to Limit", "a discharge that reached the limit ended itself")
     }
 
@@ -470,7 +463,7 @@ final class ChargeControlFeatureTests: XCTestCase {
     /// While the helper has not yet said yes, the line says a discharge is starting, and it changes when the
     /// helper answers, with nobody calling refresh. The same for a stop.
     func testStartingAndStoppingADischargeSaySo() throws {
-        settings.chargeLimit = 40
+        settings.chargeLimit = 60
         battery = ChargeControllerTests.state(90)
         let f = make(enabled: true)
         let c = try XCTUnwrap(controller)
@@ -478,12 +471,12 @@ final class ChargeControlFeatureTests: XCTestCase {
         c.pressDrain()
         XCTAssertEqual(f.statusLabel.stringValue, "Starting to drain\u{2026}")
         helper.flushReplies()
-        XCTAssertEqual(f.statusLabel.stringValue, "Draining to 40% on the adapter")
+        XCTAssertEqual(f.statusLabel.stringValue, "Draining to 60% on the adapter")
         helper.deferReplies = true
         c.pressDrain()
         XCTAssertEqual(f.statusLabel.stringValue, "Stopping the drain\u{2026}")
         helper.flushReplies()
-        XCTAssertEqual(f.statusLabel.stringValue, "Not charging: 90% is above 40% (your limit)")
+        XCTAssertEqual(f.statusLabel.stringValue, "Not charging: 90% is above 60% (your limit)")
     }
 
     /// The minute after a discharge in which macOS shows "not charging" is shown as what it is, not as a fault; then
@@ -553,7 +546,7 @@ final class ChargeControlFeatureTests: XCTestCase {
     }
 
     func testDrainAndFullChargePressTheControllerAndSayHowToUndo() throws {
-        settings.chargeLimit = 40
+        settings.chargeLimit = 60
         let f = make(enabled: true)
         let c = try XCTUnwrap(controller)
         XCTAssertEqual(f.drainButton.title, "Soft Drain to Limit")
@@ -773,23 +766,26 @@ final class ChargeControlFeatureTests: XCTestCase {
         XCTAssertTrue(s.contains("The limit applies while Anode is running, and is lifted when Anode quits, unless "
                                  + "another account's Anode is holding one."), s)
         XCTAssertFalse(s.contains("keeps working while Anode is closed"), s)
+        // Whatever is set, a Mac on its charger charges to at least the floor.
+        XCTAssertTrue(s.contains("a Mac on its charger always charges to at least 50%"), s)
         XCTAssertTrue(s.contains("turns off Optimized Battery Charging"), s)
         XCTAssertTrue(s.contains("puts it back"), s)
         XCTAssertTrue(s.contains("Draining needs the Anode helper"), s)
         // Which features need it besides: anything that holds the charge where macOS cannot by itself.
-        for feature in ["Pause When Hot", "Drift Below the Limit", "Hold Level During Sleep"] {
+        for feature in ["Pause When Hot", "Drift Below the Limit"] {
             XCTAssertTrue(s.contains(feature), "the summary does not say \(feature) can need the helper: \(s)")
         }
+        XCTAssertFalse(s.contains("Hold Level During Sleep"), "a setting that was removed is still in the summary: \(s)")
         // Removed by hand, Anode puts nothing back: quitting does, so quit first.
         XCTAssertTrue(s.contains("Quit Anode before removing it by hand"), s)
         XCTAssertTrue(s.contains("Trash"), s)
     }
 
-    /// The three holds say on their own switch that they cannot pause everywhere without the helper.
+    /// The two holds say on their own switch that they cannot pause everywhere without the helper.
     func testTheHoldsSayTheyCanNeedTheHelper() throws {
         let f = make(enabled: true)
         _ = try XCTUnwrap(view)
-        for box in [f.heatCheckbox, f.driftCheckbox, f.sleepCheckbox] {
+        for box in [f.heatCheckbox, f.driftCheckbox] {
             XCTAssertTrue((box.toolTip ?? "").contains("Anode helper"), "\(box.title): \(box.toolTip ?? "")")
         }
     }
@@ -798,7 +794,7 @@ final class ChargeControlFeatureTests: XCTestCase {
     /// accessibility label (a button both as pressed and as not), the status line for every reason, the controller's
     /// own sentences, and what an install started here says under its button.
     private func everythingTheSectionSays() throws -> [String] {
-        settings.chargeLimit = 40
+        settings.chargeLimit = 60
         let f = make(enabled: true)
         var shown = [f.title, f.summary]
         func collect(_ v: NSView) {
@@ -817,7 +813,7 @@ final class ChargeControlFeatureTests: XCTestCase {
         battery = ChargeControllerTests.state(30, ac: false)   // both buttons say why they wait
         controller?.tick()
         collect(root)
-        let reasons: [ChargeReason] = [.limit, .fullCharge, .heat, .sleeping, .drift, .draining, .drained, .readyBy]
+        let reasons: [ChargeReason] = [.limit, .fullCharge, .heat, .drift, .draining, .drained, .readyBy]
         typealias Facts = ChargeControlFeature.Facts
         let facts = [Facts(), Facts(percent: 60), Facts(percent: 70), Facts(percent: 80), Facts(percent: 60, cablePresent: false),
                      Facts(percent: 60, reconnecting: true), Facts(percent: 80, dischargeInForce: 70)]
@@ -985,7 +981,7 @@ final class ChargeControlFeatureTests: XCTestCase {
         }
         // And what they are called now is there, so a gap in what was collected cannot pass for a clean section.
         for name in ["Soft Drain to Limit", "Stop Soft Drain", "Draining to", "Charge to Full", "Cancel Charge to Full",
-                     "Drift Below the Limit", "Pause When Hot", "Hold Level During Sleep",
+                     "Drift Below the Limit", "Pause When Hot",
                      "Soft Drain Automatically Above the Limit", "Ready By"] {
             XCTAssertTrue(section.contains { $0.contains(name) }, "\(name) is not shown by the section")
         }

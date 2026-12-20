@@ -2,9 +2,10 @@ import XCTest
 @testable import AnodeApp
 @testable import PowerKit
 
-/// The week and the charger's measurement in the controller: the limit in force is the day's, Ready By charges to its
-/// day's limit, a change of day while the Mac sleeps is planned with the helper, and a charger plugged in while Anode
-/// runs is charged for a few minutes before Ready By holds. Nothing here touches the Mac.
+/// The week and the charger's measurement in the controller: the limit in force is the day's from its midnight (or its
+/// Ready By time), Ready By charges to its day's limit, a higher day while the Mac sleeps is planned with the helper,
+/// and a charger plugged in while Anode runs is charged for 90 seconds before Ready By holds. Nothing here touches the
+/// Mac.
 final class ChargeWeekControllerTests: XCTestCase {
 
     private var defaults: UserDefaults!
@@ -67,7 +68,7 @@ final class ChargeWeekControllerTests: XCTestCase {
         return c
     }
 
-    /// Wednesday at 80, Tuesday the person's 100: from 22:00 on Tuesday the limit is 80.
+    /// Wednesday at 80, Tuesday the person's 100: from Wednesday's midnight the limit is 80.
     private func lowerWednesday() {
         var week = ChargeSchedule()
         week[wed] = .init(limit: 80, readyBy: .off)
@@ -87,24 +88,28 @@ final class ChargeWeekControllerTests: XCTestCase {
         lowerWednesday()
         let c = make()
         XCTAssertEqual(c.lastDecision?.osLimit, 100, "Tuesday, 21:00: still Tuesday's")
-        c.tick(now: Self.utc("2026-12-08T22:00:00Z"))
-        XCTAssertEqual(c.lastDecision?.osLimit, 80, "from 22:00, Wednesday's")
+        c.tick(now: Self.utc("2026-12-08T23:59:00Z"))
+        XCTAssertEqual(c.lastDecision?.osLimit, 100, "a minute before midnight: still Tuesday's")
+        c.tick(now: Self.utc("2026-12-09T00:00:00Z"))
+        XCTAssertEqual(c.lastDecision?.osLimit, 80, "from midnight, Wednesday's")
         XCTAssertEqual(c.lastDecision?.reason, .limit)
         XCTAssertEqual(ChargeController.scheduledLimit(settings, now: Self.utc("2026-12-08T22:30:00Z"),
+                                                       calendar: Self.utcCalendar), 100)
+        XCTAssertEqual(ChargeController.scheduledLimit(settings, now: Self.utc("2026-12-09T00:30:00Z"),
                                                        calendar: Self.utcCalendar), 80)
     }
 
-    /// Asleep at 21:00 with Wednesday's lower limit an hour off: the lower limit is in force for the sleep, and no wake
-    /// is planned for it. Awake again before 22:00, Tuesday's is back.
-    func testASleepInTheEveningBeforeALowerDayTakesItsLimit() {
+    /// Asleep at 21:00 with Wednesday's lower limit three hours off: nothing is lowered ahead of time, and no wake is
+    /// planned for a lower limit (asleep the battery stays higher). Woken after midnight, Wednesday's is in force.
+    func testASleepInTheEveningBeforeALowerDayKeepsTheDaysLimit() {
         lowerWednesday()
         let c = make()
         c.willSleep(now: clockNow)
-        XCTAssertEqual(c.lastDecision?.osLimit, 80)
+        XCTAssertEqual(c.lastDecision?.osLimit, 100)
         XCTAssertNil(c.wakePlan, "a lower limit needs no wake")
         XCTAssertFalse(helper.commands.contains { if case .scheduleChargeLimit = $0 { return true } else { return false } })
-        c.didWake(now: Self.utc("2026-12-08T21:30:00Z"))
-        XCTAssertEqual(c.lastDecision?.osLimit, 100)
+        c.didWake(now: Self.utc("2026-12-09T06:00:00Z"))
+        XCTAssertEqual(c.lastDecision?.osLimit, 80)
     }
 
     /// A nap in the afternoon, more than six hours before the change, keeps Tuesday's.
@@ -137,13 +142,17 @@ final class ChargeWeekControllerTests: XCTestCase {
         XCTAssertNil(c.wakePlan)
     }
 
-    /// Ready By charges to its own day's limit, and that limit is the limit while Ready By works towards it.
+    /// Ready By charges to its own day's limit: plugged in on Tuesday evening, the hold is under Wednesday's 90.
     func testReadyByChargesToItsDaysLimit() throws {
         var week = ChargeSchedule()
         week[wed] = .init(limit: 90, readyBy: .at(7 * 60))
         settings.chargeSchedule = week
         settings.chargeScheduleEnabled = true
+        battery = ReadyByControllerTests.plugged(64, ac: false)
         let c = make()
+        battery = ReadyByControllerTests.plugged(64)
+        c.tick(now: clockNow)
+        c.tick(now: clockNow.addingTimeInterval(ChargeController.measureChargerFor))
         let d = try XCTUnwrap(c.lastDecision)
         XCTAssertEqual(d.reason, .readyBy)
         XCTAssertEqual(d.readyBy?.raiseTo, 90)
@@ -165,13 +174,13 @@ final class ChargeWeekControllerTests: XCTestCase {
 
     // ── Measuring the charger ───────────────────────────────────────────────
 
-    /// A charger plugged in while Anode runs, with Ready By about to hold the battery where it is: four minutes of
+    /// A charger plugged in while Anode runs, with Ready By about to hold the battery where it is: 90 seconds of
     /// charging first, then the hold.
     func testAChargerPluggedInIsMeasuredBeforeTheHold() {
         settings.chargeReadyByEnabled = true
-        battery = ReadyByControllerTests.plugged(85, ac: false)
+        battery = ReadyByControllerTests.plugged(70, ac: false)
         let c = make()
-        battery = ReadyByControllerTests.plugged(85)
+        battery = ReadyByControllerTests.plugged(70)
         c.tick(now: clockNow)
         XCTAssertEqual(c.lastDecision?.readyBy?.measuring, true, lines.joined(separator: "\n"))
         XCTAssertEqual(c.lastDecision?.osLimit, 100)
@@ -189,30 +198,68 @@ final class ChargeWeekControllerTests: XCTestCase {
     func testABatteryAboveTheHoldIsNotChargedToMeasure() {
         settings.chargeReadyByEnabled = true
         settings.chargeReadyByLowerEnabled = true
-        settings.chargeReadyByHoldAtMost = 40
+        settings.chargeReadyByHoldAtMost = 60
         battery = ReadyByControllerTests.plugged(85, ac: false)
         let c = make()
         battery = ReadyByControllerTests.plugged(85)
         c.tick(now: clockNow)
         XCTAssertNil(c.measuringSince, lines.joined(separator: "\n"))
-        XCTAssertEqual(c.lastDecision?.osLimit, 40)
+        XCTAssertEqual(c.lastDecision?.osLimit, 60)
         XCTAssertNotEqual(c.lastDecision?.readyBy?.measuring, true)
     }
 
-    /// Already on the charger when Charge Control starts (an update restarting Anode): no measurement.
-    func testAChargerAlreadyOnTheCableIsNotMeasured() {
+    /// Plugged in at the level Ready By holds at: nothing to charge, so it is not charged past it to measure.
+    func testABatteryAtTheHoldIsNotChargedToMeasure() {
+        settings.chargeReadyByEnabled = true
+        battery = ReadyByControllerTests.plugged(80, ac: false)
+        let c = make()
+        battery = ReadyByControllerTests.plugged(80)
+        c.tick(now: clockNow)
+        XCTAssertNil(c.measuringSince, lines.joined(separator: "\n"))
+        XCTAssertEqual(c.lastDecision?.osLimit, 80)
+        XCTAssertTrue(c.lastDecision?.readyBy?.isHolding == true)
+    }
+
+    /// Asleep on battery on Tuesday evening, with Wednesday's Ready By at 90 and Tuesday's own limit 70: the limit for
+    /// the sleep is 90, so a charger plugged in while the Mac sleeps charges to it. Woken on Wednesday after the time
+    /// with the charger in, it was not seen being plugged in: nothing holds it, the Hard Limit in force decides.
+    func testAChargerPluggedInWhileTheMacSleepsChargesForReadyByAndIsNotHeld() throws {
+        settings.chargeLimit = 70
+        var week = ChargeSchedule()
+        week[wed] = .init(limit: 90, readyBy: .at(7 * 60))
+        settings.chargeSchedule = week
+        settings.chargeScheduleEnabled = true
+        battery = ReadyByControllerTests.plugged(60, ac: false)
+        let c = make()
+        XCTAssertEqual(c.lastDecision?.osLimit, 70)
+        c.willSleep(now: clockNow)
+        XCTAssertEqual(c.lastDecision?.osLimit, 90, lines.joined(separator: "\n"))
+        XCTAssertEqual(client.state?.mclLimit, 90)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("on battery at sleep") }, lines.joined(separator: "\n"))
+        // The charger goes in while the Mac sleeps; it is opened at 7:30 on Wednesday.
+        battery = ReadyByControllerTests.plugged(90)
+        c.didWake(now: Self.utc("2026-12-09T07:30:00Z"))
+        XCTAssertNotEqual(c.lastDecision?.reason, .readyBy, "a charger plugged in asleep was held")
+        XCTAssertEqual(c.lastDecision?.osLimit, 90, "Wednesday's limit is in force from its Ready By time")
+    }
+
+    /// Already on the charger when Charge Control starts (an update restarting Anode): no measurement, and no hold:
+    /// only a plug-in that was seen holds, and the Hard Limit in force decides.
+    func testAChargerAlreadyOnTheCableIsNotMeasuredOrHeld() {
         settings.chargeReadyByEnabled = true
         battery = ReadyByControllerTests.plugged(85)
         let c = make()
         XCTAssertNil(c.measuringSince)
-        XCTAssertTrue(c.lastDecision?.readyBy?.isHolding == true)
+        XCTAssertFalse(c.lastDecision?.readyBy?.isHolding == true)
+        XCTAssertEqual(c.lastDecision?.reason, .limit)
+        XCTAssertEqual(c.lastDecision?.osLimit, 100)
     }
 
     func testGoingToSleepEndsTheMeasurementAndPlansTheHold() throws {
         settings.chargeReadyByEnabled = true
-        battery = ReadyByControllerTests.plugged(85, ac: false)
+        battery = ReadyByControllerTests.plugged(70, ac: false)
         let c = make()
-        battery = ReadyByControllerTests.plugged(85)
+        battery = ReadyByControllerTests.plugged(70)
         c.tick(now: clockNow)
         XCTAssertNotNil(c.measuringSince)
         c.willSleep(now: clockNow.addingTimeInterval(60))

@@ -40,7 +40,7 @@ final class BatteryMenuControllerTests: XCTestCase {
         var canTopUp = true
         var calls: [String] = []
         var listeners: [() -> Void] = []
-        let range = 20...100
+        let range = Settings.chargeLimitRange
         func setLimit(_ v: Int) { calls.append("limit \(v)"); limit = v; listeners.forEach { $0() } }
         func pressSoftDrain() { calls.append("soft"); softDrainRunning.toggle(); listeners.forEach { $0() } }
         func pressHardDrain() { calls.append("hard"); hardDrainRunning.toggle(); listeners.forEach { $0() } }
@@ -438,7 +438,7 @@ final class BatteryMenuControllerTests: XCTestCase {
         let r = try rig(lastReading: true, charge: charge, chargeEnabled: true); defer { r.cleanup() }
         r.native.onClick?(r.native.frame!)
         let c = try XCTUnwrap(r.presenter.shown.first?.chargeLimit)
-        XCTAssertEqual(c.limit, 75); XCTAssertEqual(c.range, 20...100)
+        XCTAssertEqual(c.limit, 75); XCTAssertEqual(c.range, 50...100)
         XCTAssertTrue(c.softDrainRunning); XCTAssertFalse(c.hardDrainRunning)
     }
 
@@ -456,7 +456,7 @@ final class BatteryMenuControllerTests: XCTestCase {
         let r = try rig(lastReading: true, charge: charge, chargeEnabled: true); defer { r.cleanup() }
         r.native.onClick?(r.native.frame!)
         r.controller.commitChargeLimit(5); r.controller.commitChargeLimit(250)
-        XCTAssertEqual(charge.calls, ["limit 20", "limit 100"])
+        XCTAssertEqual(charge.calls, ["limit 50", "limit 100"])
     }
 
     func testAPressOfMinusStartsSoftDrain_AndAnotherStopsIt() throws {

@@ -3,16 +3,16 @@ import Foundation
 /// The person's charge settings as the policy sees them, read once per decision so a change
 /// mid-decision cannot split it.
 public struct ChargeSettingsSnapshot: Equatable {
-    /// The person's charge limit, 20…100.
+    /// The person's charge limit, 50…100 (`ChargePolicy.osLimitRange`).
     public var limit: Int
     public var driftEnabled: Bool
     /// How far below the limit Drift Below the Limit rests before charging again, 1…30.
     public var driftGap: Int
     public var pauseWhenHotEnabled: Bool
     public var maxTemperatureC: Double
-    public var holdDuringSleep: Bool
     public var drainAutomatically: Bool
-    /// Ready By: hold the battery 20 under the limit until it has to charge to be at the limit by a time of day.
+    /// Ready By: from a plug-in, hold the battery at the Hold Limit until it has to charge to be at the Hard Limit by a
+    /// time of day.
     public var readyByEnabled: Bool
     /// The time of day, in minutes after local midnight, 0…1439. The policy never reads it: the controller turns it
     /// into the next moment (`ChargeInputs.readyBy`), with the calendar, and the policy only sees that moment.
@@ -25,7 +25,7 @@ public struct ChargeSettingsSnapshot: Equatable {
     public init(limit: Int,
                 driftEnabled: Bool, driftGap: Int,
                 pauseWhenHotEnabled: Bool, maxTemperatureC: Double,
-                holdDuringSleep: Bool, drainAutomatically: Bool,
+                drainAutomatically: Bool,
                 readyByEnabled: Bool = false, readyByMinutes: Int = ChargePolicy.defaultReadyByMinutes,
                 readyByHoldAtMost: Int? = nil) {
         self.limit = limit
@@ -33,7 +33,6 @@ public struct ChargeSettingsSnapshot: Equatable {
         self.driftGap = driftGap
         self.pauseWhenHotEnabled = pauseWhenHotEnabled
         self.maxTemperatureC = maxTemperatureC
-        self.holdDuringSleep = holdDuringSleep
         self.drainAutomatically = drainAutomatically
         self.readyByEnabled = readyByEnabled
         self.readyByMinutes = readyByMinutes
@@ -53,19 +52,24 @@ public struct ChargeInputs: Equatable {
     /// The person pressed Soft Drain to Limit and it has not finished.
     public var manualDrain: Bool
     public var now: Date
-    /// The next moment the person wants to be ready by, after `now`; nil when there is none to go by (Ready By is
-    /// off, or the helper that wakes the Mac is missing). Computed by the controller, with the calendar: the policy
-    /// never does date arithmetic of its own.
+    /// The next Ready By time, after `now`, when it is the next event of the week (`ChargeSchedule.resolve`); nil when
+    /// there is none to go by (Ready By is off, a day's midnight comes first, or the helper that wakes the Mac is
+    /// missing). Computed by the controller, with the calendar: the policy never does date arithmetic of its own.
     public var readyBy: Date?
+    /// The Hard Limit Ready By charges to by `readyBy`: that day's limit. nil for the snapshot's own limit.
+    public var readyByLimit: Int?
+    /// When the latest event of the week was (`ChargeSchedule.Resolved.lastEventAt`): a hold at the Hold Limit is only
+    /// for a charger connected after it.
+    public var lastEventAt: Date?
+    /// When the charger was connected, as seen by this run of Anode; nil when it was already connected at launch, or is
+    /// not connected. Only a connection seen holds at the Hold Limit: one found at launch goes by the Hard Limit.
+    public var connectedAt: Date?
     /// How fast this charger charges this Mac, in percent per minute (`ChargeRate`), between 20 and 80%. Taken as
     /// given inside `ChargePolicy.chargeRateRange`; anything else counts as the slowest.
     public var chargeRate: Double
     /// How fast it charges above 80%, in percent per minute, when that has been learned for this charger; nil until
     /// then, and the policy counts a share of `chargeRate` (`ChargePolicy.chargeTaperFactor`).
     public var chargeRateAbove80: Double?
-    /// How far ahead the moment may be for Ready By to hold: `ChargePolicy.readyByWindow`, or less with a helper that
-    /// cannot plan a wake that far ahead.
-    public var readyByWindow: TimeInterval
     /// The charger has just been plugged in and Ready By would hold without charging: charge for a few minutes first,
     /// so how fast this charger charges this Mac can be measured (`ChargerSpeed`). Set by the controller, awake only.
     public var measureCharger: Bool
@@ -73,8 +77,8 @@ public struct ChargeInputs: Equatable {
     public init(percent: Int, onAC: Bool, temperatureC: Double?,
                 sleeping: Bool, fullCharge: Bool, manualDrain: Bool, now: Date,
                 readyBy: Date? = nil, chargeRate: Double = ChargePolicy.chargeRateRange.lowerBound,
-                chargeRateAbove80: Double? = nil, readyByWindow: TimeInterval = ChargePolicy.readyByWindow,
-                measureCharger: Bool = false) {
+                chargeRateAbove80: Double? = nil, readyByLimit: Int? = nil, lastEventAt: Date? = nil,
+                connectedAt: Date? = nil, measureCharger: Bool = false) {
         self.percent = percent
         self.onAC = onAC
         self.temperatureC = temperatureC
@@ -85,7 +89,9 @@ public struct ChargeInputs: Equatable {
         self.readyBy = readyBy
         self.chargeRate = chargeRate
         self.chargeRateAbove80 = chargeRateAbove80
-        self.readyByWindow = readyByWindow
+        self.readyByLimit = readyByLimit
+        self.lastEventAt = lastEventAt
+        self.connectedAt = connectedAt
         self.measureCharger = measureCharger
     }
 }
@@ -105,29 +111,36 @@ public struct ChargeMemory: Equatable {
     public init() {}
 }
 
-/// What Ready By remembers about one moment: the level it holds at, and whether charging has started for it.
+/// Ready By's plan for one time: when charging starts, worked out once and then kept.
 ///
-/// The level is remembered so that it does not follow the charge about: a battery that sags a point on a busy Mac
-/// would otherwise take the hold, and the start moment with it, down a point at a time. The start is remembered so
-/// that it is final: once the time to charge has come, a better estimate a few minutes later never stops the charge
-/// again.
+/// The start is fixed when the plan is made, so it does not move about with the load or a sagging reading: the same
+/// settings and the same plug-in give the same start. A different time, Hard Limit or Hold Limit is a different plan.
 public struct ReadyByMemory: Equatable {
-    /// The moment this is for. A different moment is a different plan, and the memory goes.
+    /// The Ready By time this is for.
     public var moment: Date
-    /// Where the battery is held, in percent.
+    /// The Hard Limit it charges to by then.
+    public var limit: Int
+    /// The Hold Limit it holds at until the start, when it holds.
     public var level: Int
+    /// When charging starts: the time less the estimated charge and `readyByMargin`.
+    public var start: Date
     /// Charging has started for `moment` and stays started until it has passed or the charger is unplugged.
     public var started: Bool
+    /// The Hold No Higher Than setting the plan was made with.
+    public var holdAtMost: Int?
 
-    public init(moment: Date, level: Int, started: Bool = false) {
+    public init(moment: Date, limit: Int, level: Int, start: Date, started: Bool = false, holdAtMost: Int? = nil) {
         self.moment = moment
+        self.limit = limit
         self.level = level
+        self.start = start
         self.started = started
+        self.holdAtMost = holdAtMost
     }
 }
 
 public enum ChargeReason: String {
-    case limit, fullCharge, heat, sleeping, drift, draining, drained, readyBy
+    case limit, fullCharge, heat, drift, draining, drained, readyBy
 }
 
 /// What Ready By is doing, when it is what decided.
@@ -155,7 +168,7 @@ public struct ReadyByState: Equatable {
 }
 
 public struct ChargeDecision: Equatable {
-    /// What macOS's charge limit should be, 20…100.
+    /// What macOS's charge limit should be, 50…100.
     public var osLimit: Int
     /// Drain to this percent through the helper. nil = adapter connected, no discharge.
     public var dischargeTo: Int?
@@ -180,7 +193,7 @@ public struct ChargeDecision: Equatable {
 
 /// What Charge Control wants from the charger right now, for every charge feature at once.
 ///
-/// ONE pure function decides this (the limit, Charge to Full, Pause When Hot, Hold Level During Sleep, Soft Drain to
+/// ONE pure function decides this (the limit, Charge to Full, Pause When Hot, Soft Drain to
 /// Limit and Soft Drain Automatically Above the Limit, Drift Below the Limit) so the features cannot disagree and the
 /// whole matrix of them is testable without a Mac. The controller that applies the answer to macOS's charge limit
 /// and the root helper never re-decides anything.
@@ -191,25 +204,32 @@ public struct ChargeDecision: Equatable {
 ///  2. Charge to Full: charge to 100 until the adapter is unplugged.
 ///  3. Heat: while the pack is hot, and for five minutes after it cools, hold the charge where it is, or at the
 ///     limit if it is above it.
-///  4. Ready By: below the limit and no more than `readyByWindow` before the moment the person wants to be ready by,
-///     charge to `readyByHoldLevel` (20 under the limit) and hold there until it has to charge to be at the limit by
-///     then, and then charge. See `readyBy(_:_:_:)`.
-///  5. Sleeping with Hold Level During Sleep: hold at the current charge.
-///  6. A drain (pressed, or automatic above the limit): drain to the limit.
-///  7. Drift: once the limit is reached, rest inside the band below it.
-///  8. Otherwise: the user's limit.
+///  4. Ready By: from a plug-in until the start, hold at the Hold Limit (`readyByHoldLevel`); from the start (the
+///     time less the estimated charge and an hour), charge to the Hard Limit of the time's day. See
+///     `readyBy(_:_:_:)`.
+///  5. A drain (pressed, or automatic above the limit): drain to the limit.
+///  6. Drift: once the limit is reached, rest inside the band below it.
+///  7. Otherwise: the user's limit.
+///
+/// There is no rule for sleep. Hold Level During Sleep held the charge where it was for the whole sleep, and a Mac
+/// plugged in at 22% was held at 22% all night; it was removed, and asleep the rules are the same as awake.
 ///
 /// Heat sits above a drain on purpose: a drain runs the machine from the pack, and that
 /// current heats a pack that is already hot, so nothing that adds heat may run while it is.
 /// Charge to Full sits above Heat because it is an explicit request for this one charge; it ends on unplug.
 ///
-/// Ready By sits below Heat (a hot pack matters more than the time) and above Hold Level During Sleep, which it
-/// outranks inside its window: its hold before the start is the same hold, and after the start the battery has to
-/// charge while the Mac sleeps. It does nothing at or above the limit, so a drain and Drift Below the Limit are
+/// Ready By sits below Heat (a hot pack matters more than the time). It does nothing at or above the limit, so a drain and Drift Below the Limit are
 /// reached as before.
 public enum ChargePolicy {
-    /// macOS's charge limit never goes below 20 or above 100, whatever the person asked for.
-    public static let osLimitRange = 20...100
+    /// macOS's charge limit never goes below 50 or above 100, whatever the person asked for and whatever rule decided.
+    ///
+    /// It was 20. Some rules hold the battery wherever it happens to be (Pause When Hot, Drift Below the Limit, and
+    /// Hold Level During Sleep until it was removed), and a Mac plugged in at 22% and put to sleep was held at 22% all
+    /// night, and its person woke to an empty battery with the charger on the cable all night. A Mac on its charger must always be able to reach half its battery, so this
+    /// is the floor of every decision (`decide` enforces it last, over every rule) and of every limit a person can set.
+    public static let osLimitRange = 50...100
+    /// The lowest charge any hold, pause or drain on the charger may leave the battery at.
+    public static var safetyFloor: Int { osLimitRange.lowerBound }
     /// How long the pack must stay cool before Pause When Hot lets charging resume. Without
     /// it a pack hovering at the threshold would flip the charger on and off every reading.
     public static let heatResumeAfter: TimeInterval = 300
@@ -238,37 +258,23 @@ public enum ChargePolicy {
     /// Where the cells' own specification ends normal charging (see `defaultMaxTemperatureC`). The default has to
     /// stay under it to be of any use.
     public static let cellChargeLimitC = 45.0
-    /// A discharge never drains below this, whatever the limit.
-    public static let dischargeFloor = 10
+    /// A discharge on the charger never drains below this, whatever the limit.
+    public static var dischargeFloor: Int { safetyFloor }
 
     // Ready By. Every number the rule uses, named once.
 
-    /// Ready By holds only when the moment is no further off than this. Further off than that, it does nothing and
-    /// the battery charges to the limit as usual: a Mac plugged in at 8:00 with a 7:00 moment must not sit at 30%
-    /// all day.
-    ///
-    /// It was 12 hours, which missed the ordinary case: a Mac plugged in in the evening for a time late the next
-    /// morning (13:00, set at 23:49) is more than 12 hours from it, so nothing was held and the battery charged
-    /// straight to the limit. 16 hours takes in an evening and the night after it, and still leaves a morning plug-in
-    /// for the next morning's time alone.
-    public static let readyByWindow: TimeInterval = 16 * 3600
-    /// The window with a helper that takes a plan no more than 13 hours ahead (one that speaks less than protocol 5,
-    /// `FanHelperServer.chargePlanReach`): a hold begun further off than this could not be given its wake if the Mac
-    /// went to sleep at once, and a hold with no wake lasts until somebody opens the Mac.
-    public static let readyByWindowWithAnOlderHelper: TimeInterval = 12 * 3600
     /// It never holds lower than this, whatever the limit and the level it comes down to say. (The person's own limit,
     /// when that is lower still.)
-    public static let readyByFloor = 30
-    /// While it waits, a battery is charged to this many points under the limit and held there: 80% for a limit of
-    /// 100%, as an iPhone holds. It held wherever the battery was, and a Mac plugged in at 25% in use was held at 30%
-    /// for hours, with the charger on the cable and the battery needed.
+    public static var readyByFloor: Int { safetyFloor }
+    /// With "Hold No Higher Than" off, a battery is held this many points under the Hard Limit while it waits: 80% for a
+    /// limit of 100%, as an iPhone holds.
     public static let readyByBelowLimit = 20
 
-    /// The level Ready By charges a battery up to and holds while it waits: `readyByBelowLimit` under the limit, or the
-    /// level it is to come down to (`holdAtMost`, Hold No Higher Than) when that is lower, and never below the floor
-    /// (or the limit, when that is lower still). A battery above it is held where it is, or comes down to `holdAtMost`.
+    /// The Hold Limit: the level Ready By holds a battery at from the plug-in until its start, charging it up to it or
+    /// letting it come down to it. `holdAtMost` (Hold No Higher Than) when set, otherwise `readyByBelowLimit` under the
+    /// Hard Limit; never below the floor, and never above the Hard Limit.
     public static func readyByHoldLevel(limit: Int, holdAtMost: Int?) -> Int {
-        max(min(limit - readyByBelowLimit, holdAtMost ?? limit), min(readyByFloor, limit))
+        min(limit, max(holdAtMost ?? (limit - readyByBelowLimit), readyByFloor))
     }
     /// The level Ready By lets the battery come down to before it holds, until the person chooses one: 80, where an
     /// iPhone holds, and where a battery plugged in at 97% for a limit of 100 is let come down to rather than held at
@@ -277,18 +283,10 @@ public enum ChargePolicy {
     public static let defaultReadyByHoldAtMost = 80
     /// What that level may be: not below the floor it never holds under, and not so high that it is no different
     /// from holding where the battery is.
-    public static let readyByHoldAtMostRange = 30...95
-    /// How fast a battery that is above the hold is taken to come down while the Mac sleeps, in percent an hour: the
-    /// charger supplies nothing then (macOS runs the Mac from the battery whenever its limit is below the charge),
-    /// and a plan made as the Mac goes to sleep has to allow for where the battery will be when it is woken. A guess
-    /// on the fast side, so the charge starts early and not late; awake, the estimate is made again from where the
-    /// battery really is at every look.
-    public static let readyByComingDownPerHour = 1.5
-    /// How much earlier than the estimate charging starts, to cover the estimate being wrong: this, and
-    /// `readyByMarginShare` of the climb on top. A long climb on a small charger is the one the person may open the Mac
-    /// in the middle of and work through, which slows it, so its margin is longer.
-    public static let readyByMargin: TimeInterval = 15 * 60
-    public static let readyByMarginShare = 0.15
+    public static var readyByHoldAtMostRange: ClosedRange<Int> { safetyFloor...95 }
+    /// How much earlier than the estimate charging starts: one hour, whatever the estimate, to cover it being wrong (a
+    /// Mac in use while it charges, a slower charger than measured).
+    public static let readyByMargin: TimeInterval = 3600
     /// Above this charge a battery takes its charge slower.
     public static let chargeTaperAbove = 80
     /// How much of its usual rate it charges at above `chargeTaperAbove`, until that has been learned for the charger
@@ -326,10 +324,9 @@ public enum ChargePolicy {
     }
 
     /// How long before the moment charging starts for a climb from `from` to `to`: the climb (`minutesToCharge`) and
-    /// its margin (`readyByMargin`, and `readyByMarginShare` of the climb).
+    /// an hour (`readyByMargin`).
     public static func readyByLead(from: Int, to: Int, rate: Double, rateAbove80: Double? = nil) -> TimeInterval {
-        let climb = minutesToCharge(from: from, to: to, rate: rate, rateAbove80: rateAbove80) * 60
-        return climb * (1 + readyByMarginShare) + readyByMargin
+        minutesToCharge(from: from, to: to, rate: rate, rateAbove80: rateAbove80) * 60 + readyByMargin
     }
 
     /// Where a discharge stops. The floor only bites if the limit is ever allowed below 10; the
@@ -339,12 +336,12 @@ public enum ChargePolicy {
     }
 
     public static func decide(_ s: ChargeSettingsSnapshot, _ i: ChargeInputs, _ m: inout ChargeMemory) -> ChargeDecision {
-        let d = decideByRules(s, i, &m)
-        // A hold is a hold only for as long as Ready By is what decides. If anything else did (Charge to Full, a hot
-        // pack, the battery at the limit), the next hold starts from where the battery is then, and not from a level
-        // remembered from before. What has been started is not forgotten here: only a passed moment, an unplug or
-        // switching Ready By off does that.
-        if d.reason != .readyBy, m.readyBy?.started == false { m.readyBy = nil }
+        var d = decideByRules(s, i, &m)
+        // The floor, over every rule above whatever it decided: on the charger the battery can always charge to
+        // `safetyFloor`, and no drain takes it below that (`osLimitRange`).
+        d.osLimit = max(d.osLimit, safetyFloor)
+        if let t = d.dischargeTo { d.dischargeTo = max(t, safetyFloor) }
+        if let r = d.readyBy { d.readyBy?.raiseTo = max(r.raiseTo, safetyFloor) }
         return d
     }
 
@@ -352,7 +349,7 @@ public enum ChargePolicy {
 
     private static func decideByRules(_ s: ChargeSettingsSnapshot, _ i: ChargeInputs,
                                       _ m: inout ChargeMemory) -> ChargeDecision {
-        // Every holding rule below passes the raw charge or limit; this is where the 20…100 range is enforced.
+        // Every holding rule below passes the raw charge or limit; this is where the 50…100 range is enforced.
         func decision(_ osLimit: Int, _ reason: ChargeReason, dischargeTo: Int? = nil,
                       endManualDrain: Bool = false, readyBy: ReadyByState? = nil) -> ChargeDecision {
             ChargeDecision(osLimit: clamped(osLimit), dischargeTo: dischargeTo, reason: reason,
@@ -402,12 +399,7 @@ public enum ChargePolicy {
         // 4. Ready By.
         if let d = readyBy(s, i, &m) { return d }
 
-        // 5. Sleeping.
-        if s.holdDuringSleep && i.sleeping {
-            return decision(min(s.limit, i.percent), .sleeping)
-        }
-
-        // 6. Drain.
+        // 5. Drain.
         if i.manualDrain || (s.drainAutomatically && i.percent > s.limit) {
             let target = dischargeTarget(limit: s.limit)
             if i.percent > target {
@@ -416,7 +408,7 @@ public enum ChargePolicy {
             return decision(s.limit, .drained, endManualDrain: true)
         }
 
-        // 7. Drift. The gap is clamped so a bad setting cannot make the band empty or endless.
+        // 6. Drift. The gap is clamped so a bad setting cannot make the band empty or endless.
         if s.driftEnabled {
             let gap = min(max(s.driftGap, driftGapRange.lowerBound), driftGapRange.upperBound)
             if i.percent >= s.limit {
@@ -431,22 +423,27 @@ public enum ChargePolicy {
             m.driftPhase = false
         }
 
-        // 8. Otherwise.
+        // 7. Otherwise.
         return decision(s.limit, .limit)
     }
 
     /// Rule 4. nil when it has nothing to say, and the rules below it go on as before.
     ///
-    /// It has something to say only when it is switched on, there is a moment to be ready by that is still to come,
-    /// and the battery is below the limit. Then:
+    /// It has something to say only when it is switched on and the next event of the week is a Ready By time
+    /// (`ChargeInputs.readyBy`). Then, with the Hard Limit of that time's day (`readyByLimit`) and the Hold Limit
+    /// (`readyByHoldLevel`):
     ///
-    ///  * Charging that has started for this moment goes on until the moment has passed (`ReadyByMemory.started`),
-    ///    whatever the estimate does and whether or not the moment is still inside the window.
-    ///  * More than the window before the moment (`ChargeInputs.readyByWindow`), it does nothing.
-    ///  * Otherwise the battery is held at its level (`ReadyByMemory.level`: where it was when the hold began, and
-    ///    never below `readyByFloor`, or above the limit when that is lower) until `raiseAt`, which is the moment less
-    ///    the time the climb to the limit takes at `chargeRate` (`minutesToCharge`) and `readyByMargin`. From `raiseAt`
-    ///    on it is charging, and stays so. With no time to wait, that is at once.
+    ///  * The start is the time less the estimated charge to the Hard Limit and an hour (`readyByLead`). It is worked
+    ///    out once, when the plan for the time is made, and kept (`ReadyByMemory`): a new estimate never moves it.
+    ///  * From the start until the time, it charges to the Hard Limit, and that stays started until the time has
+    ///    passed or the charger is unplugged.
+    ///  * Before the start, a charger connected since the latest event of the week (`connectedAt`, `lastEventAt`) is
+    ///    held at the Hold Limit: a battery below it charges up to it, and one above it is let come down to it (macOS
+    ///    runs the Mac from the battery while its limit is below the charge).
+    ///  * Before the start with any other charger (one already connected when the last Ready By time or day began, or
+    ///    found connected at launch), it has nothing to say: the Hard Limit in force decides.
+    ///  * Just plugged in, below the Hard Limit and not above the Hold Limit, it charges for the controller's short
+    ///    measurement of the charger first (`measureCharger`), and the plan is made after it.
     private static func readyBy(_ s: ChargeSettingsSnapshot, _ i: ChargeInputs, _ m: inout ChargeMemory)
         -> ChargeDecision? {
         func decision(_ osLimit: Int, _ state: ReadyByState) -> ChargeDecision {
@@ -458,60 +455,37 @@ public enum ChargePolicy {
             m.readyBy = nil
             return nil
         }
-        // A different moment is a different plan: the one remembered has passed, or the time was changed.
-        if let r = m.readyBy, r.moment != by { m.readyBy = nil }
-        // The highest level it holds at: the person's limit, or lower when the battery is let come down first.
-        let cap = min(s.limit, s.readyByHoldAtMost ?? s.limit)
-        // At or above the limit there is nothing to charge towards, and nothing to hold below unless the battery is to
-        // come down first.
-        guard i.percent < s.limit || cap < s.limit else { return nil }
-
-        let charging = ReadyByState(by: by, raiseAt: nil, raiseTo: s.limit)
-        if m.readyBy?.started == true {
-            return decision(s.limit, charging)
+        let limit = clamped(i.readyByLimit ?? s.limit)
+        let level = readyByHoldLevel(limit: limit, holdAtMost: s.readyByHoldAtMost)
+        // Connected since the latest event: from the plug-in until the start, the battery is held.
+        let holding = i.connectedAt.map { at in i.lastEventAt.map { $0 < at } ?? true } ?? false
+        // A different time, Hard Limit or Hold Limit is a different plan.
+        if let r = m.readyBy, r.moment != by || r.limit != limit || r.holdAtMost != s.readyByHoldAtMost {
+            m.readyBy = nil
         }
-        guard by.timeIntervalSince(i.now) <= i.readyByWindow else { return nil }
-
-        // Just plugged in: a few minutes of charging first, to measure the charger, before the hold.
-        if i.measureCharger, i.percent < s.limit {
-            return decision(s.limit, ReadyByState(by: by, raiseAt: nil, raiseTo: s.limit, measuring: true))
+        if i.measureCharger, holding, m.readyBy?.started != true {
+            // Planned after the measurement, with what it measured.
+            m.readyBy = nil
+            return decision(limit, ReadyByState(by: by, raiseAt: nil, raiseTo: limit, measuring: true))
         }
-
-        // A battery below this is charged up to it, and held there.
-        let floor = readyByHoldLevel(limit: s.limit, holdAtMost: s.readyByHoldAtMost)
-        // Never above the limit that is in force (a level remembered while the limit was higher is not held above one
-        // that was lowered since), and never above the level the battery is to come down to. A battery above the level
-        // it is held at is not charged, and macOS runs the Mac from it until it is there: that is the coming down.
-        //
-        // The level it remembers is where the hold began, so that a battery that sags a point does not take the hold
-        // down with it, and never below the level it charges to (a level remembered before that was raised, or by a
-        // build that held lower, is charged up from). A battery well above it is another matter: nothing charges a
-        // battery to above its hold, so it is one that was coming down to a lower level which has since been raised or
-        // switched off, and the hold is then where the battery is now (or the level it comes down to, when that is
-        // lower).
-        var remembered = max(m.readyBy?.level ?? i.percent, floor)
-        if i.percent > remembered + 1 { remembered = i.percent }
-        let level = min(cap, remembered)
-        // The climb is counted from where the battery is when it is below the level it holds at: on its way up to it,
-        // or come down under a load the charger cannot keep up with, it may not get back up before the start, and
-        // counting from the level would start the charge late. (It was counted from the level, as though the battery
-        // would always be back there.) A point under the level is a reading that sags and is charged back at once, and
-        // is counted from the level, so the start does not move about with it. One that is still above the level is
-        // counted from where it will have come down to by the moment, which is never below the level, and never above
-        // the limit.
-        var from = i.percent < level - 1 ? i.percent : level
-        if i.percent > level {
-            let hours = by.timeIntervalSince(i.now) / 3600
-            let fallen = i.percent - Int((readyByComingDownPerHour * hours).rounded(.up))
-            from = min(s.limit, max(level, fallen))
+        if m.readyBy == nil {
+            // With Hold No Higher Than off, a battery above the level is held where it is (never above the Hard Limit).
+            let held = s.readyByHoldAtMost == nil ? max(level, min(i.percent, limit)) : level
+            let from = holding ? min(i.percent, held) : min(i.percent, limit)
+            let start = by.addingTimeInterval(-readyByLead(from: from, to: limit, rate: i.chargeRate,
+                                                           rateAbove80: i.chargeRateAbove80))
+            m.readyBy = ReadyByMemory(moment: by, limit: limit, level: held, start: start,
+                                      holdAtMost: s.readyByHoldAtMost)
         }
-        let raiseAt = by.addingTimeInterval(-readyByLead(from: from, to: s.limit, rate: i.chargeRate,
-                                                         rateAbove80: i.chargeRateAbove80))
-        if i.now >= raiseAt {
-            m.readyBy = ReadyByMemory(moment: by, level: level, started: true)
-            return decision(s.limit, charging)
+        guard var plan = m.readyBy else { return nil }
+        if !plan.started, i.now >= plan.start {
+            plan.started = true
+            m.readyBy = plan
         }
-        m.readyBy = ReadyByMemory(moment: by, level: level, started: false)
-        return decision(level, ReadyByState(by: by, raiseAt: raiseAt, raiseTo: s.limit))
+        if plan.started {
+            return decision(limit, ReadyByState(by: by, raiseAt: nil, raiseTo: limit))
+        }
+        guard holding else { return nil }
+        return decision(plan.level, ReadyByState(by: by, raiseAt: plan.start, raiseTo: limit))
     }
 }

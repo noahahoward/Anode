@@ -94,7 +94,6 @@ public final class Settings {
         public static let chargeDriftGap = "chargeDriftGap"
         public static let chargePauseWhenHotEnabled = "chargePauseWhenHotEnabled"
         public static let chargeMaxTemperatureC = "chargeMaxTemperatureC"
-        public static let chargeHoldDuringSleep = "chargeHoldDuringSleep"
         public static let chargeDrainAutomatically = "chargeDrainAutomatically"
         /// Ready By: the switch, and the time of day, in minutes after local midnight.
         public static let chargeReadyByEnabled = "chargeReadyByEnabled"
@@ -295,7 +294,6 @@ public final class Settings {
         /// OFF, all four: each changes when the battery charges or drains, so each is asked for.
         static let chargeDriftEnabled = false
         static let chargePauseWhenHotEnabled = false
-        static let chargeHoldDuringSleep = false
         static let chargeDrainAutomatically = false
         /// The policy's own defaults (5 percent, 35 °C), so they are written down in one place.
         static let chargeDriftGap = ChargePolicy.defaultDriftGap
@@ -452,7 +450,7 @@ public final class Settings {
         var appAudioEnabled: Bool
         var lidGlassIdleHz, lidGlassTriggerAngle: Double
         var chargeControlEnabled, chargeDriftEnabled, chargePauseWhenHotEnabled,
-            chargeHoldDuringSleep, chargeDrainAutomatically: Bool
+            chargeDrainAutomatically: Bool
         var chargeLimit, chargeDriftGap: Int
         var chargeMaxTemperatureC: Double
         var chargeReadyByEnabled: Bool
@@ -1031,7 +1029,7 @@ public final class Settings {
         set { writeBool(Key.chargeControlEnabled, \.chargeControlEnabled, newValue, Default.chargeControlEnabled) }
     }
 
-    /// The percent the battery charges to, 20 to 100.
+    /// The percent the battery charges to, 50 to 100 (`ChargePolicy.osLimitRange`).
     ///
     /// This number does not stay in the app. `ChargePolicy` hands it to macOS as the charge limit and drains to it
     /// as given: the policy clamps the limit it sets but not the level a discharge stops at, so a stored 5 with
@@ -1079,13 +1077,6 @@ public final class Settings {
                                   Settings.chargeMaxTemperatureRange) }
         set { writeDouble(Key.chargeMaxTemperatureC, \.chargeMaxTemperatureC, newValue,
                           Default.chargeMaxTemperatureC, Settings.chargeMaxTemperatureRange) }
-    }
-
-    /// Whether charging stops while the Mac sleeps on the adapter: the charge is held where it was when it slept.
-    public var chargeHoldDuringSleep: Bool {
-        get { Settings.readBool(defaults, Key.chargeHoldDuringSleep, Default.chargeHoldDuringSleep) }
-        set { writeBool(Key.chargeHoldDuringSleep, \.chargeHoldDuringSleep, newValue,
-                        Default.chargeHoldDuringSleep) }
     }
 
     /// Whether a battery above the limit is drained down to it on the adapter without being asked.
@@ -1304,7 +1295,6 @@ public final class Settings {
                                driftEnabled: chargeDriftEnabled, driftGap: chargeDriftGap,
                                pauseWhenHotEnabled: chargePauseWhenHotEnabled,
                                maxTemperatureC: chargeMaxTemperatureC,
-                               holdDuringSleep: chargeHoldDuringSleep,
                                drainAutomatically: chargeDrainAutomatically,
                                readyByEnabled: chargeReadyByEnabled, readyByMinutes: chargeReadyByMinutes,
                                readyByHoldAtMost: chargeReadyByLowerEnabled ? chargeReadyByHoldAtMost : nil)
@@ -1786,7 +1776,6 @@ public final class Settings {
         if old.chargeDriftGap != now.chargeDriftGap { notify(Key.chargeDriftGap) }
         if old.chargePauseWhenHotEnabled != now.chargePauseWhenHotEnabled { notify(Key.chargePauseWhenHotEnabled) }
         if old.chargeMaxTemperatureC != now.chargeMaxTemperatureC { notify(Key.chargeMaxTemperatureC) }
-        if old.chargeHoldDuringSleep != now.chargeHoldDuringSleep { notify(Key.chargeHoldDuringSleep) }
         if old.chargeDrainAutomatically != now.chargeDrainAutomatically { notify(Key.chargeDrainAutomatically) }
         if old.chargeReadyByEnabled != now.chargeReadyByEnabled { notify(Key.chargeReadyByEnabled) }
         if old.chargeReadyByMinutes != now.chargeReadyByMinutes { notify(Key.chargeReadyByMinutes) }
@@ -2049,7 +2038,6 @@ public final class Settings {
                chargeDriftEnabled: readBool(d, Key.chargeDriftEnabled, Default.chargeDriftEnabled),
                chargePauseWhenHotEnabled: readBool(d, Key.chargePauseWhenHotEnabled,
                                                      Default.chargePauseWhenHotEnabled),
-               chargeHoldDuringSleep: readBool(d, Key.chargeHoldDuringSleep, Default.chargeHoldDuringSleep),
                chargeDrainAutomatically: readBool(d, Key.chargeDrainAutomatically, Default.chargeDrainAutomatically),
                chargeLimit: readInt(d, Key.chargeLimit, Default.chargeLimit, chargeLimitRange),
                chargeDriftGap: readInt(d, Key.chargeDriftGap, Default.chargeDriftGap, chargeDriftGapRange),

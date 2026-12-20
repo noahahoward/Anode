@@ -143,9 +143,8 @@ final class ReadyByControllerTests: XCTestCase {
 
     /// 07:00 the next morning, which is what the settings say unless a test changes it.
     private let by = ReadyByControllerTests.utc("2026-11-13T07:00:00Z")
-    /// 64 to 80 on a 100 W charger at the guess for it (1.0 a minute) is 16 minutes, and the margin is 15% of that and
-    /// 15 minutes more.
-    private var raiseAt: Date { by.addingTimeInterval(-(16 * 60 * 1.15 + 15 * 60)) }
+    /// 64 to 80 on a 100 W charger at the guess for it (1.0 a minute) is 16 minutes, and the margin is an hour.
+    private var raiseAt: Date { by.addingTimeInterval(-(16 * 60 + ChargePolicy.readyByMargin)) }
 
     /// What macOS says before Charge Control has ever touched it.
     private let found = NativeChargeState(mclEnabled: true, mclLimit: 90, optimizedChargingEnabled: true)
@@ -168,6 +167,14 @@ final class ReadyByControllerTests: XCTestCase {
         // limit of 80 has Ready By charge to). Coming down to
         // a lower level first is on by default, and has its own tests further down, which switch it back on.
         settings.chargeReadyByLowerEnabled = false
+        // The chargers these tests plug in were seen charging a moment ago, so a plug-in holds at once instead of
+        // charging for 90 seconds to measure the charger first (`ChargeWeekControllerTests` measures).
+        var seen = ChargerSpeed()
+        for w in [20.0, 45, 100] {
+            seen.learn(.init(percent: 100, inputW: 1, amperage_mA: 1, fullChargeCapacity_mAh: 5000, ratedWatts: w,
+                             osLimit: 100), at: clockNow)
+        }
+        settings.chargerSpeedRecord = seen.encoded
     }
 
     override func tearDownWithError() throws {
@@ -191,8 +198,24 @@ final class ReadyByControllerTests: XCTestCase {
         return s
     }
 
+    /// A controller on the fixture's battery. With `seenPluggedIn` (the default) it starts with the charger out and sees
+    /// it plugged in, as Ready By needs to hold; without, the charger is found already connected, which Ready By does
+    /// not hold.
     @discardableResult
-    private func make(enabled: Bool = true, startDelay: TimeInterval = ChargeController.startDelay) -> ChargeController {
+    private func make(enabled: Bool = true, startDelay: TimeInterval = ChargeController.startDelay,
+                      seenPluggedIn: Bool = true) -> ChargeController {
+        let real = battery
+        var outFirst = false
+        if seenPluggedIn, let b = real, b.onAC || b.adapterPresent {
+            battery = Self.plugged(b.percent, ac: false)
+            outFirst = true
+        }
+        defer {
+            if outFirst {
+                battery = real
+                controller?.tick()
+            }
+        }
         settings.chargeControlEnabled = enabled
         let c = ChargeController(settings: settings,
                                  makeClient: { [weak self] in self?.client },
@@ -287,11 +310,11 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertNil(c.lastDecision?.readyBy)
     }
 
-    func testWithTimeToSpareNothingIsHeldBackBeyondTheWindow() {
-        // 20:00 is 11 hours from 7:00, 8:00 the next morning is 23 hours: outside the window.
-        clockNow = Self.utc("2026-11-12T07:30:00Z")   // the next 7:00 is 23.5 hours away
-        let c = make()
-        XCTAssertEqual(c.lastDecision?.reason, .limit, "a Mac plugged in at 7:30 must not sit at 64% all day")
+    /// A charger already connected when Anode starts (an update, a login) is not held: the Hard Limit decides until
+    /// the start, and from the start Ready By charges as always.
+    func testAChargerFoundConnectedIsNotHeld() {
+        let c = make(seenPluggedIn: false)
+        XCTAssertEqual(c.lastDecision?.reason, .limit)
         XCTAssertEqual(c.lastDecision?.osLimit, 80)
         XCTAssertTrue(helper.commands.isEmpty)
     }
@@ -390,8 +413,6 @@ final class ReadyByControllerTests: XCTestCase {
     // written out whole. The person's own limit is the only one that charges as usual.
     private static let noPlan = "because no wake could be arranged for Ready By"
     private static let limitSentence = "the Mac sleeps with the battery charging as usual, to 80%, \(noPlan); it is back when the Mac wakes"
-    private static let sleepingSentence = "the Mac sleeps with the battery held at 64% by Hold Level During Sleep, \(noPlan); "
-        + "Ready By is back when the Mac wakes"
     private static let driftSentence = "the Mac sleeps with the battery drifting below the limit, held at 78% by Drift Below "
         + "the Limit, \(noPlan); Ready By is back when the Mac wakes"
 
@@ -498,24 +519,9 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.contains("may charge") }, lines.joined(separator: "\n"))
     }
 
-    /// With Hold Level During Sleep on, setting Ready By aside for the sleep means the sleep hold applies: the battery is
-    /// held where it is, which is what that person asked for, and the log says that and not "charging as usual".
-    func testWithHoldLevelDuringSleepOnTheLogSaysTheBatteryIsHeld() {
-        settings.chargeHoldDuringSleep = true
-        helper.answer = { cmd in
-            if case .scheduleChargeLimit = cmd { return FanReply(ok: false, message: ChargeRefusal.wakeNotScheduled) }
-            return FanReply(ok: true, message: "ok")
-        }
-        let c = holding()
-        c.willSleep()
-        XCTAssertEqual(c.lastDecision?.reason, .sleeping)
-        XCTAssertEqual(client.state?.mclLimit, 64, "the battery is held where it is")
-        XCTAssertTrue(lines.contains(Self.sleepingSentence), lines.joined(separator: "\n"))
-        XCTAssertFalse(lines.contains { $0.contains("charging as usual") }, lines.joined(separator: "\n"))
-    }
-
-    /// And without it the battery charges as usual, to the person's limit.
-    func testWithHoldLevelDuringSleepOffTheLogSaysTheBatteryChargesAsUsual() {
+    /// A plan that is refused leaves the battery charging as usual, to the person's limit, whatever else is switched on
+    /// (nothing holds a battery where it is for a sleep), and the log says so.
+    func testAFailedPlanTheLogSaysTheBatteryChargesAsUsual() {
         helper.answer = { cmd in
             if case .scheduleChargeLimit = cmd { return FanReply(ok: false, message: ChargeRefusal.wakeNotScheduled) }
             return FanReply(ok: true, message: "ok")
@@ -524,7 +530,6 @@ final class ReadyByControllerTests: XCTestCase {
         c.willSleep()
         XCTAssertEqual(client.state?.mclLimit, 80)
         XCTAssertTrue(lines.contains(Self.limitSentence), lines.joined(separator: "\n"))
-        XCTAssertFalse(lines.contains { $0.contains("Hold Level During Sleep") }, lines.joined(separator: "\n"))
     }
 
     /// Ready By is set aside for that sleep only: on the wake it holds again, and the plan is tried again at the next
@@ -762,20 +767,6 @@ final class ReadyByControllerTests: XCTestCase {
         c.tick(now: woke.addingTimeInterval(ChargePolicy.heatResumeAfter + 1))
         XCTAssertEqual(c.lastDecision?.reason, .limit)
         XCTAssertEqual(client.state?.mclLimit, 80)
-    }
-
-    /// Hold Level During Sleep asks for the level to be held through the sleep anyway: the pause holds nothing back,
-    /// so there is nothing to plan, and nothing is set aside.
-    func testAHotPackWithHoldLevelDuringSleepGetsNoPlanAndKeepsItsHold() {
-        hotAtNight()
-        settings.chargeReadyByEnabled = false
-        settings.chargeHoldDuringSleep = true
-        let c = make()
-        c.willSleep()
-        XCTAssertNil(c.wakePlan)
-        XCTAssertTrue(schedules.isEmpty)
-        XCTAssertEqual(client.state?.mclLimit, 64)
-        XCTAssertFalse(lines.contains { $0.contains("no wake could be arranged") }, lines.joined(separator: "\n"))
     }
 
     /// No helper that can wake the Mac: a pause would last until the Mac is next opened, so Pause When Hot is set
@@ -1400,7 +1391,7 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertNotNil(first.wakePlan)
         controller = nil   // a crash: no quit, the record stays
         let before = helper.commands.count
-        let c = make()
+        let c = make(seenPluggedIn: false)
         XCTAssertEqual(client.state, found, "the limit the dead run held was not lifted at launch")
         XCTAssertTrue(c.isWaitingToStart)
         c.tick()
@@ -1412,10 +1403,10 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertTrue(Array(helper.commands.dropFirst(before)).isEmpty,
                       "the helper was asked something during the delay: \(helper.commands.dropFirst(before))")
         XCTAssertNil(c.wakePlan)
-        // After it, the policy holds again as from a cold start.
+        // After it, the policy decides as from a cold start: the charger was found connected, so the Hard Limit.
         c.resumeIfDue(now: Date().addingTimeInterval(ChargeController.startDelay + 1))
-        XCTAssertEqual(c.lastDecision?.reason, .readyBy)
-        XCTAssertEqual(client.state?.mclLimit, 64)
+        XCTAssertEqual(c.lastDecision?.reason, .limit)
+        XCTAssertEqual(client.state?.mclLimit, 80)
     }
 
     // ── Coming down before it holds ─────────────────────────────────────────
@@ -1458,8 +1449,8 @@ final class ReadyByControllerTests: XCTestCase {
         XCTAssertEqual(plan.by, by)
         XCTAssertEqual(plan.raiseAt, raiseAt)
         XCTAssertEqual(client.state?.mclLimit, 50, "asleep, it goes on coming down")
-        // Eight hours at a point and a half an hour is twelve points: counted from 85, not from 97 and not from 50.
-        let lead = ChargePolicy.readyByLead(from: 85, to: 100, rate: 1.0)
+        // Counted from the Hold Limit: a battery that has not come all the way down needs less, so it is early.
+        let lead = ChargePolicy.readyByLead(from: 50, to: 100, rate: 1.0)
         XCTAssertEqual(by.timeIntervalSince(plan.raiseAt), lead, accuracy: 1)
         // The helper raises the limit at its moment, and the Mac wakes with the battery at 88%: it charges.
         client.state?.mclLimit = 100
@@ -1516,31 +1507,33 @@ final class ReadyByControllerTests: XCTestCase {
 
     // ── How far ahead it holds ──────────────────────────────────────────────
 
-    /// 23:00 with a time of 13:00 the next day is 14 hours off. With a helper that plans a wake that far ahead it is
+    /// 23:00 with a time of 14:00 the next day is 15 hours off. With a helper that plans a wake that far ahead it is
     /// held, and the plan goes to the helper at the sleep.
     func testAnEveningPlugInForALateMorningTimeIsHeldAndPlanned() throws {
-        settings.chargeReadyByMinutes = 13 * 60
+        settings.chargeReadyByMinutes = 14 * 60
         let c = make()
-        XCTAssertEqual(c.lastDecision?.reason, .readyBy, "14 hours ahead was not held")
+        XCTAssertEqual(c.lastDecision?.reason, .readyBy, "15 hours ahead was not held")
         XCTAssertEqual(client.state?.mclLimit, 64)
         c.willSleep()
         let plan = try XCTUnwrap(c.wakePlan, "the hold was not given its wake")
-        XCTAssertEqual(plan.by, Self.utc("2026-11-13T13:00:00Z"))
+        XCTAssertEqual(plan.by, Self.utc("2026-11-13T14:00:00Z"))
         XCTAssertGreaterThan(plan.raiseAt.timeIntervalSince(clockNow), 13 * 3600, "the fixture is not further off than an older helper takes")
     }
 
-    /// The same with a helper from before protocol 5, which refuses a plan more than 13 hours off: the window is 12
-    /// hours with it, so nothing is held that could not be given its wake, and the battery charges as usual.
-    func testWithAHelperThatCannotPlanThatFarAheadTheWindowIsTwelveHours() {
-        settings.chargeReadyByMinutes = 13 * 60
-        helper.plansFarAhead = false
+    /// A start the helper will not plan (too far off for it) is not left holding through the sleep: the battery
+    /// charges to the limit for the night.
+    func testAStartTheHelperWillNotPlanChargesForTheSleep() {
+        settings.chargeReadyByMinutes = 14 * 60
+        helper.answer = { command in
+            if case .scheduleChargeLimit = command { return FanReply(ok: false, message: "too far ahead") }
+            return FanReply(ok: true, message: "ok")
+        }
         let c = make()
-        XCTAssertEqual(c.lastDecision?.reason, .limit, "a hold was begun that this helper could not wake the Mac for")
-        XCTAssertEqual(client.state?.mclLimit, 80)
-        // Inside 12 hours it holds as it always did.
-        settings.chargeReadyByMinutes = 10 * 60 + 30
-        c.tick()
         XCTAssertEqual(c.lastDecision?.reason, .readyBy)
+        c.willSleep()
+        XCTAssertNil(c.wakePlan)
+        XCTAssertEqual(c.lastDecision?.osLimit, 80)
+        XCTAssertEqual(client.state?.mclLimit, 80)
     }
 
     // ── The charge rate ─────────────────────────────────────────────────────
@@ -1568,9 +1561,9 @@ final class ReadyByControllerTests: XCTestCase {
         battery = Self.plugged(85)
         settings.chargeReadyByEnabled = true
         let lead = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
-        let counted: TimeInterval = (10 / learned + 5 / (learned * 0.5)) * 60 * 1.15 + ChargePolicy.readyByMargin
+        let counted: TimeInterval = (10 / learned + 5 / (learned * 0.5)) * 60 + ChargePolicy.readyByMargin
         XCTAssertEqual(lead, counted, accuracy: 1)
-        let guessed: TimeInterval = 50 * 60 * 1.15 + ChargePolicy.readyByMargin
+        let guessed: TimeInterval = 50 * 60 + ChargePolicy.readyByMargin
         XCTAssertNotEqual(lead, guessed, accuracy: 60, "the guess was used although the taper has been learned")
     }
 
@@ -1597,20 +1590,21 @@ final class ReadyByControllerTests: XCTestCase {
         settings.chargeReadyByEnabled = true
         let lead = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
         let learned = rateStore.rates.rate(for: .under30)
-        XCTAssertEqual(lead, 16 / learned * 60 * 1.15 + 15 * 60, accuracy: 1, "the learned rate was not the one used")
-        XCTAssertLessThan(lead, 16 / 0.3 * 60 * 1.15 + 15 * 60 - 600, "it is still going by the guess")
+        XCTAssertEqual(lead, 16 / learned * 60 + ChargePolicy.readyByMargin, accuracy: 1,
+                       "the learned rate was not the one used")
+        XCTAssertLessThan(lead, 16 / 0.3 * 60 + ChargePolicy.readyByMargin - 600, "it is still going by the guess")
     }
 
     func testTheGuessIsUsedForAChargerNothingHasBeenLearnedFor() throws {
         battery = Self.plugged(64, watts: 20, capacityKnown: false)    // 0.3 a minute: 16 points is 53.3 minutes
         let c = make()
         let lead = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
-        XCTAssertEqual(lead, 16 / 0.3 * 60 * 1.15 + 15 * 60, accuracy: 1)
+        XCTAssertEqual(lead, 16 / 0.3 * 60 + ChargePolicy.readyByMargin, accuracy: 1)
         battery = Self.plugged(64, watts: 45, capacityKnown: false)    // the middle class, 0.8
         settings.chargeLimit = 81
         settings.chargeLimit = 80
         let lead2 = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
-        XCTAssertEqual(lead2, 16 / 0.8 * 60 * 1.15 + 15 * 60, accuracy: 1)
+        XCTAssertEqual(lead2, 16 / 0.8 * 60 + ChargePolicy.readyByMargin, accuracy: 1)
     }
 
     func testWhatWasLearnedIsKeptForTheNextRun() throws {
@@ -1618,7 +1612,10 @@ final class ReadyByControllerTests: XCTestCase {
         var r = ChargeRate()
         r.record(1.2, for: .over65)
         store.save(r)
-        // A controller made without a store of its own reads the settings it was given, and no others.
+        // A controller made without a store of its own reads the settings it was given, and no others. The charger is
+        // plugged in after it starts, so Ready By holds.
+        let plugged = battery
+        battery = Self.plugged(64, ac: false)
         let c = ChargeController(settings: settings, makeClient: { [weak self] in self?.client }, helper: helper,
                                  battery: { [weak self] in self?.battery }, chargerSwitch: { nil }, log: { _ in },
                                  workspace: center, limitInForce: limitInForce,
@@ -1628,8 +1625,10 @@ final class ReadyByControllerTests: XCTestCase {
                                  calendar: { [weak self] in self?.calendar ?? .current })
         controller = c
         settings.chargeControlEnabled = true
+        battery = plugged
+        c.tick()
         let lead = by.timeIntervalSince(try XCTUnwrap(c.lastDecision?.readyBy?.raiseAt))
-        XCTAssertEqual(lead, 16 / 1.2 * 60 * 1.15 + 15 * 60, accuracy: 1)
+        XCTAssertEqual(lead, 16 / 1.2 * 60 + ChargePolicy.readyByMargin, accuracy: 1)
     }
 }
 
@@ -1656,9 +1655,6 @@ final class SleepWithoutAPlanTextTests: XCTestCase {
         case .heat:
             return "the Mac sleeps with the battery paused for heat at \(n)% by Pause When Hot, \(no); it stays paused until "
                 + "the Mac wakes"
-        case .sleeping:
-            return "the Mac sleeps with the battery held at \(n)% by Hold Level During Sleep, \(no); Ready By is back when "
-                + "the Mac wakes"
         case .drift:
             return "the Mac sleeps with the battery drifting below the limit, held at \(n)% by Drift Below the Limit, \(no); "
                 + "Ready By is back when the Mac wakes"
@@ -1678,7 +1674,7 @@ final class SleepWithoutAPlanTextTests: XCTestCase {
     }
 
     func testEachReasonSaysWhatIsInForceInItsOwnWords() {
-        let cases: [(ChargeReason, Int)] = [(.limit, 80), (.heat, 54), (.sleeping, 54), (.drift, 78), (.draining, 80),
+        let cases: [(ChargeReason, Int)] = [(.limit, 80), (.heat, 54), (.drift, 78), (.draining, 80),
                                             (.drained, 80), (.fullCharge, 100), (.readyBy, 54)]
         for (reason, n) in cases {
             XCTAssertEqual(text(reason, limit: n, inForce: n), expected(reason, n), "\(reason)")
@@ -1687,7 +1683,7 @@ final class SleepWithoutAPlanTextTests: XCTestCase {
 
     /// Only the person's own limit charges as usual; nothing else may say so.
     func testOnlyTheLimitIsSaidToChargeAsUsual() {
-        for reason: ChargeReason in [.heat, .sleeping, .drift, .draining, .drained, .fullCharge, .readyBy] {
+        for reason: ChargeReason in [.heat, .drift, .draining, .drained, .fullCharge, .readyBy] {
             let said = text(reason, limit: 54, inForce: 54)
             XCTAssertFalse(said.contains("as usual"), "\(reason): \(said)")
         }
@@ -1741,9 +1737,6 @@ final class SleepWithoutAPlanTextTests: XCTestCase {
         XCTAssertEqual(text(.drift, limit: 78, inForce: nil),
                        "the rest below the limit at 78% could not be confirmed in force before the Mac sleeps; the limit "
                        + "is asserted again when the Mac wakes")
-        XCTAssertEqual(text(.sleeping, limit: 54, inForce: nil),
-                       "the hold of 54% for the sleep could not be confirmed in force before the Mac sleeps; the limit is "
-                       + "asserted again when the Mac wakes")
         XCTAssertEqual(text(.heat, limit: 54, inForce: 40),
                        "the Mac sleeps with 40% still in force, not 54%: neither the helper nor macOS set 54% before the "
                        + "Mac sleeps, so the battery will not charge past 40% until it wakes; the limit is asserted again "

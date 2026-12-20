@@ -15,7 +15,7 @@ final class ChargePolicyTests: XCTestCase {
         (ChargeSettingsSnapshot(limit: 80,
                                 driftEnabled: false, driftGap: 5,
                                 pauseWhenHotEnabled: false, maxTemperatureC: 35,
-                                holdDuringSleep: false, drainAutomatically: false),
+                                drainAutomatically: false),
          ChargeInputs(percent: 50, onAC: true, temperatureC: 25,
                       sleeping: false, fullCharge: false, manualDrain: false, now: t0))
     }
@@ -33,25 +33,28 @@ final class ChargePolicyTests: XCTestCase {
         XCTAssertFalse(d.endManualDrain)
     }
 
+    /// The lowest limit there is is the floor (50): a limit below it (the policy is handed a raw one here) is raised to it.
     func testLowLimitAllowed() {
         var (s, i) = base()
-        s.limit = 30
-        i.percent = 50
+        i.percent = 60
         var m = ChargeMemory()
-        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 30)
+        s.limit = 50
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 50)
+        s.limit = 30
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 50, "a limit of 30 is held at the floor, not at 30")
     }
 
-    func testOSLimitIsAlwaysInsideTwentyToOneHundred() {
+    func testOSLimitIsAlwaysInsideFiftyToOneHundred() {
         var (s, i) = base()
         var m = ChargeMemory()
         s.limit = 10
-        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 20)
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 50)
         s.limit = 120
         XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 100)
         // Unplugged takes the early exit; it clamps too.
         s.limit = 10
         i.onAC = false
-        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 20)
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 50)
     }
 
     // ── Unplug and Charge to Full ───────────────────────────────────────────────────
@@ -91,7 +94,6 @@ final class ChargePolicyTests: XCTestCase {
         var (s, i) = base()
         var m = ChargeMemory()
         s.pauseWhenHotEnabled = true
-        s.holdDuringSleep = true
         i.temperatureC = 40
         i.sleeping = true
         i.manualDrain = true
@@ -145,13 +147,13 @@ final class ChargePolicyTests: XCTestCase {
         XCTAssertNil(d.dischargeTo)
     }
 
-    func testHeatPauseNeverBelowTwenty() {
+    func testHeatPauseNeverBelowFifty() {
         var (s, i) = base()
         var m = ChargeMemory()
         s.pauseWhenHotEnabled = true
         i.percent = 12
         i.temperatureC = 40
-        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 20)
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 50)
     }
 
     func testReheatingRestartsTheCoolClock() {
@@ -250,13 +252,11 @@ final class ChargePolicyTests: XCTestCase {
         XCTAssertFalse(d.endManualDrain, "the discharge is waiting, not finished")
     }
 
-    /// Heat outranks sleeping: both hold at the charge, so the limit is the same, but the reason is what the section
-    /// says, and heat is the one that must still be in force (and its clock still running) when the Mac wakes.
-    func testHeatBeatsSleeping() {
+    /// Heat applies asleep as it does awake: the pause is in force (and its clock still running) when the Mac wakes.
+    func testHeatAppliesWhileAsleep() {
         var (s, i) = base()
         var m = ChargeMemory()
         s.pauseWhenHotEnabled = true
-        s.holdDuringSleep = true
         i.temperatureC = 40
         i.sleeping = true
         i.percent = 77
@@ -266,88 +266,63 @@ final class ChargePolicyTests: XCTestCase {
         XCTAssertNotNil(m.heatPausedSince, "the pause began while asleep")
     }
 
-    // ── Hold Level During Sleep ─────────────────────────────────────────
+    // ── Asleep ──────────────────────────────────────────────────────────────
 
-    func testSleepingHoldsAtCurrent() {
+    /// There is no rule for sleep: a sleeping decision is whatever the awake rules decide. (Hold Level During Sleep was
+    /// removed: it held a Mac plugged in at 22% at 22% all night.)
+    func testAsleepTheLimitIsTheLimit() {
         var (s, i) = base()
         var m = ChargeMemory()
-        s.holdDuringSleep = true
         i.sleeping = true
         let d = ChargePolicy.decide(s, i, &m)
-        XCTAssertEqual(d.osLimit, 50)
-        XCTAssertEqual(d.reason, .sleeping)
-    }
-
-    func testSleepingAboveTheLimitHoldsAtTheLimit() {
-        var (s, i) = base()
-        var m = ChargeMemory()
-        s.holdDuringSleep = true
-        i.sleeping = true
+        XCTAssertEqual(d.osLimit, 80, "a battery at 50% charges towards the limit while the Mac sleeps")
+        XCTAssertEqual(d.reason, .limit)
+        i.percent = 8
+        let low = ChargePolicy.decide(s, i, &m)
+        XCTAssertEqual(low.osLimit, 80, "a nearly empty battery is not held where it is")
+        XCTAssertEqual(low.reason, .limit)
         i.percent = 90
         XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 80)
+        s.limit = 60
+        i.percent = 77
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 60)
     }
 
-    func testSleepingNeverHoldsBelowTwenty() {
+    func testWakeChangesNothing() {
         var (s, i) = base()
         var m = ChargeMemory()
-        s.holdDuringSleep = true
         i.sleeping = true
-        i.percent = 8
-        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 20)
-    }
-
-    func testWakeReturnsToUserLimit() {
-        var (s, i) = base()
-        var m = ChargeMemory()
-        s.holdDuringSleep = true
-        i.sleeping = true
-        XCTAssertEqual(ChargePolicy.decide(s, i, &m).reason, .sleeping)
-
+        let asleep = ChargePolicy.decide(s, i, &m)
         i.sleeping = false
-        let d = ChargePolicy.decide(s, i, &m)
-        XCTAssertEqual(d.osLimit, 80)
-        XCTAssertEqual(d.reason, .limit)
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m), asleep)
     }
 
-    func testSleepingWithTheFeatureOffChargesNormally() {
+    func testAsleepADrainDrainsAsItDoesAwake() {
         var (s, i) = base()
         var m = ChargeMemory()
-        s.holdDuringSleep = false
-        i.sleeping = true
-        let d = ChargePolicy.decide(s, i, &m)
-        XCTAssertEqual(d.osLimit, 80)
-        XCTAssertEqual(d.reason, .limit)
-    }
-
-    func testSleepingBeatsDrain() {
-        var (s, i) = base()
-        var m = ChargeMemory()
-        s.holdDuringSleep = true
         i.sleeping = true
         i.percent = 77
-        s.limit = 40
+        s.limit = 60
         i.manualDrain = true
         let d = ChargePolicy.decide(s, i, &m)
-        XCTAssertEqual(d.reason, .sleeping)
-        XCTAssertNil(d.dischargeTo)
+        XCTAssertEqual(d.reason, .draining)
+        XCTAssertEqual(d.dischargeTo, 60)
     }
 
-    /// Sleeping outranks drift: asleep, the charge is held where it is, and drift's own phase is not consulted, so
-    /// it does not rest or resume on a charge nobody is watching.
-    func testSleepingBeatsDrift() {
+    /// Drift is the same asleep: it rests at the limit and charges again at the bottom of the band.
+    func testAsleepDriftRestsAsItDoesAwake() {
         var (s, i) = base()
         var m = ChargeMemory()
         s.driftEnabled = true
-        s.holdDuringSleep = true
         i.sleeping = true
-        i.percent = 80          // at the limit: awake, drift would rest here
+        i.percent = 80
         let d = ChargePolicy.decide(s, i, &m)
-        XCTAssertEqual(d.reason, .sleeping)
+        XCTAssertEqual(d.reason, .drift)
         XCTAssertEqual(d.osLimit, 80)
-        XCTAssertFalse(m.driftPhase, "drift was consulted while asleep")
+        XCTAssertTrue(m.driftPhase)
         i.percent = 78
         let lower = ChargePolicy.decide(s, i, &m)
-        XCTAssertEqual(lower.reason, .sleeping)
+        XCTAssertEqual(lower.reason, .drift)
         XCTAssertEqual(lower.osLimit, 78)
     }
 
@@ -356,12 +331,12 @@ final class ChargePolicyTests: XCTestCase {
     func testManualDrainToLimit() {
         var (s, i) = base()
         var m = ChargeMemory()
-        s.limit = 40
+        s.limit = 60
         i.percent = 77
         i.manualDrain = true
         let d = ChargePolicy.decide(s, i, &m)
-        XCTAssertEqual(d.dischargeTo, 40)
-        XCTAssertEqual(d.osLimit, 40)
+        XCTAssertEqual(d.dischargeTo, 60)
+        XCTAssertEqual(d.osLimit, 60)
         XCTAssertEqual(d.reason, .draining)
         XCTAssertFalse(d.endManualDrain)
     }
@@ -369,27 +344,26 @@ final class ChargePolicyTests: XCTestCase {
     func testDischargeNotStartedAtOrBelowTarget() {
         var (s, i) = base()
         var m = ChargeMemory()
-        s.limit = 40
+        s.limit = 60
         i.manualDrain = true
 
-        i.percent = 40
+        i.percent = 60
         let atTarget = ChargePolicy.decide(s, i, &m)
         XCTAssertNil(atTarget.dischargeTo)
         XCTAssertTrue(atTarget.endManualDrain)
         XCTAssertEqual(atTarget.reason, .drained)
-        XCTAssertEqual(atTarget.osLimit, 40)
+        XCTAssertEqual(atTarget.osLimit, 60)
 
-        i.percent = 33
+        i.percent = 53
         let below = ChargePolicy.decide(s, i, &m)
         XCTAssertNil(below.dischargeTo)
         XCTAssertTrue(below.endManualDrain)
     }
 
-    func testDischargeFloorIsTen() {
-        // With the limit's 20 % minimum the floor cannot be seen through `decide`, so the rule
-        // is pinned where it lives.
-        XCTAssertEqual(ChargePolicy.dischargeTarget(limit: 20), 20)
-        XCTAssertEqual(ChargePolicy.dischargeTarget(limit: 5), 10)
+    func testDischargeFloorIsFifty() {
+        // The rule is pinned where it lives, and then through `decide` with a raw limit below it.
+        XCTAssertEqual(ChargePolicy.dischargeTarget(limit: 20), 50)
+        XCTAssertEqual(ChargePolicy.dischargeTarget(limit: 5), 50)
         XCTAssertEqual(ChargePolicy.dischargeTarget(limit: 80), 80)
 
         var (s, i) = base()
@@ -398,8 +372,9 @@ final class ChargePolicyTests: XCTestCase {
         i.percent = 77
         i.manualDrain = true
         let d = ChargePolicy.decide(s, i, &m)
-        XCTAssertEqual(d.dischargeTo, 20)
-        XCTAssertGreaterThanOrEqual(d.dischargeTo ?? 0, 10)
+        XCTAssertEqual(d.dischargeTo, 50)
+        XCTAssertEqual(d.osLimit, 50)
+        XCTAssertGreaterThanOrEqual(d.dischargeTo ?? 0, ChargePolicy.safetyFloor)
     }
 
     func testAutomaticDrainOnlyAboveLimit() {

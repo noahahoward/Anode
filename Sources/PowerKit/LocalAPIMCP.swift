@@ -54,8 +54,9 @@ public enum LocalAPIMCP {
         read("anode_charge", "/v1/charge", "Charge Control: the limit as set and in force and why, Charge to Full, Soft Drain, Ready By, and whether the helper is there."),
         read("anode_keep_awake", "/v1/keep-awake", "Keep Awake: the mode, when it ends, and whether a program started it."),
         read("anode_settings", "/v1/settings", "The settings that have been changed from their defaults."),
-        LocalAPIMCPTool(name: "anode_set_charge_limit", description: "Set the charge limit (20 to 100). Limits other than 80, 85, 90, 95 and 100 need the Anode helper.",
-                        inputSchema: schema(["percent": ["type": "integer", "minimum": 20, "maximum": 100]], required: ["percent"])) { args in
+        LocalAPIMCPTool(name: "anode_set_charge_limit", description: "Set the charge limit (50 to 100). Limits other than 80, 85, 90, 95 and 100 need the Anode helper.",
+                        inputSchema: schema(["percent": ["type": "integer", "minimum": Settings.chargeLimitRange.lowerBound,
+                                                                 "maximum": Settings.chargeLimitRange.upperBound]], required: ["percent"])) { args in
             guard let n = LocalAPIRouter.whole(args["percent"]) else { return .failure(LocalAPICLIError("percent must be a whole number.")) }
             return body("PUT", "/v1/charge/limit", ["percent": n])
         },

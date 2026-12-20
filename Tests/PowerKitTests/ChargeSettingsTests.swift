@@ -28,7 +28,7 @@ final class ChargeSettingsTests: XCTestCase {
     /// Put a value on disk the way `defaults write` or another build would: with no validation at all.
     private func store(_ value: Any, as name: String) { defaults.set(value, forKey: "anode." + name) }
 
-    /// One observer per charge key on `s`, ten in all; each reports its short name when it fires. Retain the
+    /// One observer per charge key on `s`, nine in all; each reports its short name when it fires. Retain the
     /// tokens: a released token unobserves.
     private func observeEveryChargeKey(of s: Settings, _ report: @escaping (String) -> Void) -> [AnyObject] {
         [(Settings.Key.chargeControlEnabled, "enabled"),
@@ -37,7 +37,6 @@ final class ChargeSettingsTests: XCTestCase {
          (Settings.Key.chargeDriftGap, "gap"),
          (Settings.Key.chargePauseWhenHotEnabled, "heat"),
          (Settings.Key.chargeMaxTemperatureC, "temperature"),
-         (Settings.Key.chargeHoldDuringSleep, "sleeping"),
          (Settings.Key.chargeDrainAutomatically, "automatic"),
          (Settings.Key.chargeReadyByEnabled, "readyBy"),
          (Settings.Key.chargeReadyByMinutes, "readyByTime")]
@@ -52,7 +51,6 @@ final class ChargeSettingsTests: XCTestCase {
         s.chargeDriftGap = 9
         s.chargePauseWhenHotEnabled = true
         s.chargeMaxTemperatureC = 41.5
-        s.chargeHoldDuringSleep = true
         s.chargeDrainAutomatically = true
         s.chargeReadyByEnabled = true
         s.chargeReadyByMinutes = 390
@@ -70,7 +68,6 @@ final class ChargeSettingsTests: XCTestCase {
         XCTAssertEqual(s.chargeDriftGap, 5)
         XCTAssertFalse(s.chargePauseWhenHotEnabled)
         XCTAssertEqual(s.chargeMaxTemperatureC, 40)
-        XCTAssertFalse(s.chargeHoldDuringSleep)
         XCTAssertFalse(s.chargeDrainAutomatically)
         XCTAssertFalse(s.chargeReadyByEnabled, "Ready By holds the battery back, so it is asked for")
         XCTAssertEqual(s.chargeReadyByMinutes, 420, "7:00, in minutes after midnight")
@@ -79,14 +76,14 @@ final class ChargeSettingsTests: XCTestCase {
         XCTAssertNil(s.chargeRestoreRecord)
     }
 
-    /// The level Ready By comes down to is kept between 30 (its own floor) and 95, is 80 when what is stored is not a
+    /// The level Ready By comes down to is kept between 50 (its own floor) and 95, is 80 when what is stored is not a
     /// number, and reaches the policy only while the switch is on.
     func testTheLevelReadyByComesDownToIsClampedAndFollowsItsSwitch() {
         let s = Settings(defaults: defaults)
-        XCTAssertEqual(Settings.chargeReadyByHoldAtMostRange, 30...95)
+        XCTAssertEqual(Settings.chargeReadyByHoldAtMostRange, 50...95)
         XCTAssertEqual(ChargePolicy.readyByHoldAtMostRange.lowerBound, ChargePolicy.readyByFloor)
         s.chargeReadyByHoldAtMost = 10
-        XCTAssertEqual(s.chargeReadyByHoldAtMost, 30)
+        XCTAssertEqual(s.chargeReadyByHoldAtMost, 50)
         s.chargeReadyByHoldAtMost = 100
         XCTAssertEqual(s.chargeReadyByHoldAtMost, 95)
         s.chargeReadyByHoldAtMost = 60
@@ -116,13 +113,13 @@ final class ChargeSettingsTests: XCTestCase {
 
     // ── Clamping on the way in ──────────────────────────────────────────────
 
-    /// 5 becomes 20 and 150 becomes 100. What was stored is checked as well as what reads back: reading clamps too,
+    /// 5 becomes 50 (the floor) and 150 becomes 100. What was stored is checked as well as what reads back: reading clamps too,
     /// so without that a setter which stored 150 untouched would pass.
     func testLimitClamps() {
         let s = Settings(defaults: defaults)
         s.chargeLimit = 5
-        XCTAssertEqual(s.chargeLimit, 20)
-        XCTAssertEqual(stored("chargeLimit") as? Int, 20)
+        XCTAssertEqual(s.chargeLimit, 50)
+        XCTAssertEqual(stored("chargeLimit") as? Int, 50)
         s.chargeLimit = 150
         XCTAssertEqual(s.chargeLimit, 100)
         XCTAssertEqual(stored("chargeLimit") as? Int, 100)
@@ -130,7 +127,7 @@ final class ChargeSettingsTests: XCTestCase {
         XCTAssertEqual(s.chargeLimit, 63, "a limit inside the range is kept as asked, to the percent")
         XCTAssertEqual(stored("chargeLimit") as? Int, 63)
         s.chargeLimit = Int.min
-        XCTAssertEqual(s.chargeLimit, 20)
+        XCTAssertEqual(s.chargeLimit, 50)
         s.chargeLimit = Int.max
         XCTAssertEqual(s.chargeLimit, 100)
     }
@@ -194,20 +191,20 @@ final class ChargeSettingsTests: XCTestCase {
     /// happened to hold the default.
     ///
     /// A Boolean is in the list because it is the one wrong type that looks like a number: it bridges to `NSNumber`,
-    /// so a stored `true` read carelessly is 1, which clamps to a limit of 20 or a maximum temperature of 25 °C.
+    /// so a stored `true` read carelessly is 1, which clamps to a limit of 50 or a maximum temperature of 25 °C.
     ///
-    /// Each case is stored on top of a good value that no case expects (50, 17, 30.5). A case that never reached the
+    /// Each case is stored on top of a good value that no case expects (71, 17, 30.5). A case that never reached the
     /// plist would then read as that value and fail, where over an empty key it would read as the default and pass.
     func testCorruptStoredValuesReadAsDefaultOrClamped() {
         let limits: [(stored: Any, want: Int)] = [
-            (5, 20), (0, 20), (-40, 20), (150, 100), (Int.max, 100), (Int.min, 20),
-            (63.4, 63), (63.6, 64), (1e300, 100), (-1e300, 20),
+            (5, 50), (0, 50), (-40, 50), (150, 100), (Int.max, 100), (Int.min, 50),
+            (63.4, 63), (63.6, 64), (1e300, 100), (-1e300, 50),
             ("63", 80), ("", 80), (Data([6, 3]), 80), ([63], 80), (["limit": 63], 80),
             (Date(timeIntervalSince1970: 63), 80), (true, 80), (false, 80),
             (Double.nan, 80), (Double.infinity, 80), (-Double.infinity, 80),
         ]
         for (raw, want) in limits {
-            store(50, as: "chargeLimit")
+            store(71, as: "chargeLimit")
             store(raw, as: "chargeLimit")
             XCTAssertEqual(Settings(defaults: defaults).chargeLimit, want, "chargeLimit stored as \(raw)")
         }
@@ -244,14 +241,13 @@ final class ChargeSettingsTests: XCTestCase {
         XCTAssertTrue(Settings(defaults: defaults).chargeControlEnabled)
     }
 
-    /// Six switches, six keys. Each is turned on alone and must be the only one that reads on: two of them pasted
+    /// Five switches, five keys. Each is turned on alone and must be the only one that reads on: two of them pasted
     /// onto one key would pass every test that only reads back the value it just wrote.
     func testEachSwitchIsStoredOnItsOwn() {
         let switches: [(name: String, path: ReferenceWritableKeyPath<Settings, Bool>)] = [
             ("chargeControlEnabled", \.chargeControlEnabled),
             ("chargeDriftEnabled", \.chargeDriftEnabled),
             ("chargePauseWhenHotEnabled", \.chargePauseWhenHotEnabled),
-            ("chargeHoldDuringSleep", \.chargeHoldDuringSleep),
             ("chargeDrainAutomatically", \.chargeDrainAutomatically),
             ("chargeReadyByEnabled", \.chargeReadyByEnabled),
         ]
@@ -340,7 +336,7 @@ final class ChargeSettingsTests: XCTestCase {
         let tokens = observeEveryChargeKey(of: s) { fired.append($0) }
 
         changeEverything(through: s)
-        XCTAssertEqual(fired, ["enabled", "limit", "drift", "gap", "heat", "temperature", "sleeping", "automatic",
+        XCTAssertEqual(fired, ["enabled", "limit", "drift", "gap", "heat", "temperature", "automatic",
                                "readyBy", "readyByTime"])
 
         // The same values again tell nobody anything.
@@ -352,7 +348,7 @@ final class ChargeSettingsTests: XCTestCase {
         s.chargeLimit = 100
         s.chargeLimit = 150
         XCTAssertEqual(fired, ["limit"])
-        XCTAssertEqual(tokens.count, 10)
+        XCTAssertEqual(tokens.count, 9)
     }
 
     /// The controller watches these on its own `Settings`; the Beta Features window writes them through whichever
@@ -365,9 +361,9 @@ final class ChargeSettingsTests: XCTestCase {
 
         changeEverything(through: Settings(defaults: defaults))
 
-        XCTAssertEqual(fired, ["enabled", "limit", "drift", "gap", "heat", "temperature", "sleeping", "automatic",
+        XCTAssertEqual(fired, ["enabled", "limit", "drift", "gap", "heat", "temperature", "automatic",
                                "readyBy", "readyByTime"])
-        XCTAssertEqual(tokens.count, 10)
+        XCTAssertEqual(tokens.count, 9)
     }
 
     // ── The restore record ──────────────────────────────────────────────────
@@ -440,39 +436,37 @@ final class ChargeSettingsTests: XCTestCase {
     // ── What the policy is handed ───────────────────────────────────────────
 
     /// Each field of the snapshot comes from its own setting. Two arrangements, so that no two switches agree in
-    /// both: a snapshot that took `holdDuringSleep` from the automatic-drain switch would pass either alone.
+    /// both: a snapshot that took `drainAutomatically` from the heat switch would pass either alone.
     func testSnapshotReadsEachFieldFromItsOwnSetting() {
         let s = Settings(defaults: defaults)
         XCTAssertEqual(s.chargeSettingsSnapshot(),
                        ChargeSettingsSnapshot(limit: 80, driftEnabled: false, driftGap: 5,
                                               pauseWhenHotEnabled: false, maxTemperatureC: 40,
-                                              holdDuringSleep: false, drainAutomatically: false,
+                                              drainAutomatically: false,
                                               readyByHoldAtMost: 80))
         s.chargeLimit = 63
         s.chargeDriftEnabled = true
         s.chargeDriftGap = 9
         s.chargeMaxTemperatureC = 41.5
-        s.chargeHoldDuringSleep = true
         XCTAssertEqual(s.chargeSettingsSnapshot(),
                        ChargeSettingsSnapshot(limit: 63, driftEnabled: true, driftGap: 9,
                                               pauseWhenHotEnabled: false, maxTemperatureC: 41.5,
-                                              holdDuringSleep: true, drainAutomatically: false,
+                                              drainAutomatically: false,
                                               readyByHoldAtMost: 80))
         s.chargeDriftEnabled = false
         s.chargePauseWhenHotEnabled = true
-        s.chargeHoldDuringSleep = false
         s.chargeDrainAutomatically = true
         XCTAssertEqual(s.chargeSettingsSnapshot(),
                        ChargeSettingsSnapshot(limit: 63, driftEnabled: false, driftGap: 9,
                                               pauseWhenHotEnabled: true, maxTemperatureC: 41.5,
-                                              holdDuringSleep: false, drainAutomatically: true,
+                                              drainAutomatically: true,
                                               readyByHoldAtMost: 80))
         s.chargeReadyByEnabled = true
         s.chargeReadyByMinutes = 1000
         XCTAssertEqual(s.chargeSettingsSnapshot(),
                        ChargeSettingsSnapshot(limit: 63, driftEnabled: false, driftGap: 9,
                                               pauseWhenHotEnabled: true, maxTemperatureC: 41.5,
-                                              holdDuringSleep: false, drainAutomatically: true,
+                                              drainAutomatically: true,
                                               readyByEnabled: true, readyByMinutes: 1000,
                                               readyByHoldAtMost: 80))
     }
@@ -498,22 +492,22 @@ final class ChargeSettingsTests: XCTestCase {
         XCTAssertEqual(Settings(defaults: defaults).chargeSettingsSnapshot(),
                        ChargeSettingsSnapshot(limit: 100, driftEnabled: true, driftGap: 1,
                                               pauseWhenHotEnabled: true, maxTemperatureC: 25,
-                                              holdDuringSleep: false, drainAutomatically: false,
+                                              drainAutomatically: false,
                                               readyByHoldAtMost: 80))
 
         store(5, as: "chargeLimit")
         store(99, as: "chargeDriftGap")
         store("hot", as: "chargeMaxTemperatureC")
         XCTAssertEqual(Settings(defaults: defaults).chargeSettingsSnapshot(),
-                       ChargeSettingsSnapshot(limit: 20, driftEnabled: true, driftGap: 30,
+                       ChargeSettingsSnapshot(limit: 50, driftEnabled: true, driftGap: 30,
                                               pauseWhenHotEnabled: true, maxTemperatureC: 40,
-                                              holdDuringSleep: false, drainAutomatically: false,
+                                              drainAutomatically: false,
                                               readyByHoldAtMost: 80))
     }
 
     /// Why the limit is clamped here and not left to the policy. The policy clamps the limit it gives macOS, but a
-    /// discharge drains to the limit as stored, down to a floor of 10. So a stored 5 with Soft Drain Automatically Above the
-    /// Limit on would run a battery at 60% down to 10% on the adapter; read as 20, the drain stops at 20.
+    /// discharge drains to the limit as stored, down to a floor (now 50, as the limit's own minimum is). So a stored 5 with
+    /// Soft Drain Automatically Above the Limit on would, without the clamp, aim the drain at 5; read as 50, it stops at 50.
     func testAStoredLimitBelowTheRangeCannotDrainThePackBelowIt() {
         store(5, as: "chargeLimit")
         store(true, as: "chargeDrainAutomatically")
@@ -523,7 +517,7 @@ final class ChargeSettingsTests: XCTestCase {
                                                         sleeping: false, fullCharge: false, manualDrain: false,
                                                         now: Date(timeIntervalSince1970: 0)),
                                            &memory)
-        XCTAssertEqual(decision, ChargeDecision(osLimit: 20, dischargeTo: 20, reason: .draining))
+        XCTAssertEqual(decision, ChargeDecision(osLimit: 50, dischargeTo: 50, reason: .draining))
     }
 
     /// The same for the temperature, run through the real policy. A stored maximum of 0 is below any temperature a

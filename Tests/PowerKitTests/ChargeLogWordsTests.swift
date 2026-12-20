@@ -51,11 +51,10 @@ final class ChargeLogWordsTests: XCTestCase {
     // ── The words ───────────────────────────────────────────────────────────
 
     func testEveryReasonHasPlainWords() {
-        let all: [ChargeReason] = [.limit, .fullCharge, .heat, .sleeping, .drift, .draining, .drained, .readyBy]
+        let all: [ChargeReason] = [.limit, .fullCharge, .heat, .drift, .draining, .drained, .readyBy]
         XCTAssertEqual(ChargeController.logWords(.limit), "limit")
         XCTAssertEqual(ChargeController.logWords(.fullCharge), "charge to full")
         XCTAssertEqual(ChargeController.logWords(.heat), "pause when hot")
-        XCTAssertEqual(ChargeController.logWords(.sleeping), "hold during sleep")
         XCTAssertEqual(ChargeController.logWords(.drift), "drift")
         XCTAssertEqual(ChargeController.logWords(.draining), "draining")
         XCTAssertEqual(ChargeController.logWords(.drained), "drained")
@@ -72,7 +71,6 @@ final class ChargeLogWordsTests: XCTestCase {
     func testTheRawValuesAreWhatTheyWere() {
         XCTAssertEqual(ChargeReason.fullCharge.rawValue, "fullCharge")
         XCTAssertEqual(ChargeReason.heat.rawValue, "heat")
-        XCTAssertEqual(ChargeReason.sleeping.rawValue, "sleeping")
         XCTAssertEqual(ChargeReason.readyBy.rawValue, "readyBy")
     }
 
@@ -90,14 +88,6 @@ final class ChargeLogWordsTests: XCTestCase {
         battery?.temperature_C = 40
         make()
         XCTAssertTrue(lines.contains("limit set to 60 (pause when hot)"), lines.joined(separator: "\n"))
-    }
-
-    func testHoldLevelDuringSleepIsLoggedInWords() {
-        settings.chargeHoldDuringSleep = true
-        battery = ReadyByControllerTests.plugged(66)
-        let c = make()
-        c.willSleep()
-        XCTAssertTrue(lines.contains("limit 80 -> 66 (hold during sleep)"), lines.joined(separator: "\n"))
     }
 
     func testDriftIsLoggedInWords() {
@@ -150,7 +140,6 @@ final class ChargeLogWordsTests: XCTestCase {
     func testNoLineKeepsACamelCaseReason() {
         settings.chargeReadyByEnabled = true
         settings.chargePauseWhenHotEnabled = true
-        settings.chargeHoldDuringSleep = true
         battery = ReadyByControllerTests.plugged(54)
         let c = make()
         c.pressFullCharge()
