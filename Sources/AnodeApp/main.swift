@@ -256,6 +256,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     /// per-process sweep populates a table nobody is looking at. Full ticks then
     /// drop to this cadence purely so the 10 hr power history keeps accruing.
     var lastFullTick = Date.distantPast
+    /// Whether the battery counted as too warm at the last tick (`BatteryHeatWatch`); read and written on the tick's queue only.
+    var batteryHeat = BatteryHeatWatch()
+    /// macOS's own word on why the charger is idle or limited for heat (`ChargeStateWatch`); the tick's queue only.
+    var chargeState = ChargeStateWatch()
     let backgroundFullInterval: TimeInterval = 60
     var windowPercents: [String: Double] = [:]
     var lastWindowQuery = Date.distantPast
@@ -1246,6 +1250,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             // main thread: one touches SQLite, the other only does arithmetic but
             // there is no reason to make the UI wait for either.
             let onBattery = !(snap.state?.onAC ?? true)
+            // Said in charge.log whenever the pack crosses Anode's heat line, with Pause When Hot on or off: a Mac that stops
+            // charging should have a record of whether the pack was warm. Costs a comparison per tick.
+            if let st = snap.state {
+                let line = Settings.shared.chargeMaxTemperatureC
+                if let change = self.batteryHeat.look(temperature: st.temperature_C, threshold: line) {
+                    FeatureLog.append("charge.log", BatteryHeatWatch.words(
+                        change, threshold: line, pauseWhenHot: Settings.shared.chargePauseWhenHotEnabled,
+                        onAC: st.onAC, percent: st.percent))
+                }
+                let temp = st.temperature_C.map { String(format: " (battery %.1f °C, %d%%)", $0, st.percent) } ?? " (\(st.percent)%)"
+                for line in self.chargeState.look(onAC: st.onAC, reason: st.notChargingReason,
+                                                  thermallyLimited: st.thermallyLimited) {
+                    FeatureLog.append("charge.log", line + temp)
+                }
+            }
             // Only full ticks carry per-app energy, and writing an interval row with
             // no apps would add WAL churn for nothing. At 2 s with ~30 apps this was
             // driving ~20 KB/s of write-ahead log.

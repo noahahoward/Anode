@@ -184,6 +184,9 @@ public final class HistoryStore {
         /// 1 when the lid was shut, 0 when open; a folded bucket holds the share of
         /// it the lid was shut. NULL when the lid could not be read.
         case lid_closed
+        /// The battery's own temperature in °C, as the gauge reported it with the row. Kept because a Mac that stopped
+        /// charging had nothing to say whether heat was the reason. A folded bucket holds the mean over its span.
+        case temp_c
 
         var fold: Fold {
             switch self {
@@ -658,6 +661,10 @@ public final class HistoryStore {
             guard let w = charger.batteryW, w.isFinite, abs(w) <= maxPlausibleWatts else { return nil }
             return w
         case .lid_closed:     return charger.lidClosed.map { $0 ? 1 : 0 }
+        // A pack outside -20 to 100 °C is a misread gauge, not a temperature.
+        case .temp_c:
+            guard let t = charger.temperatureC, t.isFinite, t > -20, t < 100 else { return nil }
+            return t
         }
     }
 
@@ -683,11 +690,15 @@ public final class HistoryStore {
         public var ratedW: Double?
         public var batteryW: Double?
         public var lidClosed: Bool?
-        public init(inputW: Double? = nil, ratedW: Double? = nil, batteryW: Double? = nil, lidClosed: Bool? = nil) {
+        /// The battery's temperature in °C, with or without a charger on the cable.
+        public var temperatureC: Double?
+        public init(inputW: Double? = nil, ratedW: Double? = nil, batteryW: Double? = nil, lidClosed: Bool? = nil,
+                    temperatureC: Double? = nil) {
             self.inputW = inputW
             self.ratedW = ratedW
             self.batteryW = batteryW
             self.lidClosed = lidClosed
+            self.temperatureC = temperatureC
         }
         public static let none = Charger()
 
@@ -699,7 +710,8 @@ public final class HistoryStore {
             self.init(inputW: connected ? s?.adapterInput_mW.flatMap { $0 > 0 ? $0 / 1000 : nil } : nil,
                       ratedW: connected ? s?.adapterWatts : nil,
                       batteryW: s.map { Double($0.amperage_mA) * Double($0.voltage_mV) / 1e6 },
-                      lidClosed: lidClosed)
+                      lidClosed: lidClosed,
+                      temperatureC: s?.temperature_C)
         }
     }
 

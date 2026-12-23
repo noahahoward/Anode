@@ -319,6 +319,9 @@ public enum Battery {
         /// Defaulted so the existing synthetic fixtures keep describing a battery
         /// without restating a field they have no opinion about.
         public var notChargingReason: Int = 0
+        /// `ChargerData.TimeChargingThermallyLimited`: a counter macOS raises while it limits charging for heat. Only a
+        /// rise means anything; the unit is macOS's. Defaulted for the fixtures.
+        public var thermallyLimited: Int = 0
         /// The gauge's own "this pack is full", distinct from `percent >= 99` and
         /// from any limit. False while holding at 80%, which is what makes the
         /// two distinguishable at all.
@@ -436,6 +439,7 @@ public enum Battery {
             fullyCharged: props["FullyCharged"] as? Bool ?? false
         )
         state.adapterInput_mW = input
+        state.thermallyLimited = int("TimeChargingThermallyLimited", charger)
         // The battery entry, then its pack's, which is the only place this Mac
         // keeps it. See `packProperties()`.
         state.temperature_C = Self.temperature(battery: props, pack: Self.packProperties)
