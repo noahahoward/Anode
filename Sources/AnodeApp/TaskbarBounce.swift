@@ -35,10 +35,30 @@ final class TaskbarBounce {
         return intoHop < 0.12 || hop - intoHop < 0.02
     }
 
+    /// Draws the icon and, when the app has a count, its pill, so the pill goes up and down with the icon.
+    private final class Art: NSView {
+        let image: NSImage
+        let badge: String?
+        let iconRect: CGRect
+        let tile: CGFloat
+        init(frame: NSRect, image: NSImage, badge: String?, iconRect: CGRect, tile: CGFloat) {
+            self.image = image; self.badge = badge; self.iconRect = iconRect; self.tile = tile
+            super.init(frame: frame)
+            wantsLayer = true
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func draw(_ dirtyRect: NSRect) {
+            image.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
+            if let badge { DockBadgeArt.draw(badge, near: iconRect, tile: tile) }
+        }
+    }
+
     func start(item: TaskbarItem, frame: NSRect, image: NSImage) {
         guard let path = item.url?.path, runs[path] == nil else { return }
         let jump = (frame.height * Self.heightRatio).rounded()
-        let panel = NSPanel(contentRect: NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height + jump),
+        // Room for the pill, which sticks out past the icon's top-right corner.
+        let over = item.badge == nil ? 0 : DockBadgeArt.overhang(tile: frame.height)
+        let panel = NSPanel(contentRect: NSRect(x: frame.minX, y: frame.minY, width: frame.width + over, height: frame.height + jump + over),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
@@ -51,10 +71,9 @@ final class TaskbarBounce {
         panel.isReleasedWhenClosed = false
         let content = NSView(frame: NSRect(origin: .zero, size: panel.frame.size))
         content.wantsLayer = true
-        let picture = NSImageView(frame: NSRect(x: 0, y: 0, width: frame.width, height: frame.height))
-        picture.image = image
-        picture.imageScaling = .scaleProportionallyUpOrDown
-        picture.wantsLayer = true
+        // The art is the icon's size plus the room for the pill, with the icon at the panel's bottom-left as before.
+        let picture = Art(frame: NSRect(x: 0, y: 0, width: frame.width + over, height: frame.height + over), image: image,
+                          badge: item.badge, iconRect: NSRect(x: 0, y: 0, width: frame.width, height: frame.height), tile: frame.height)
         content.addSubview(picture)
         panel.contentView = content
         panel.orderFrontRegardless()

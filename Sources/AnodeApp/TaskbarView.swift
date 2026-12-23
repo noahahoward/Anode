@@ -222,7 +222,7 @@ final class TaskbarView: NSView, NSDraggingSource {
             let y = ((artBottom + rect.maxY) / 2 - dot / 2).rounded()
             NSBezierPath(ovalIn: CGRect(x: rect.midX - dot / 2, y: y, width: dot, height: dot)).fill()
         }
-        if let badge = item.badge { drawBadge(badge, near: iconRect, within: rect) }
+        if let badge = item.badge, !skipIcon { drawBadge(badge, near: iconRect, within: rect) }
     }
 
     /// The count pill sits on the icon's top-right corner but always inside the tile's own width and the bar's height, so

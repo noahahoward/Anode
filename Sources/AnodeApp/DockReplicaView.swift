@@ -183,7 +183,9 @@ final class DockReplicaView: NSView, NSDraggingSource {
             }
             NSBezierPath(ovalIn: dot).fill()
         }
-        if let badge = item.badge { drawBadge(badge, near: rect) }
+        // While the icon bounces the bounce panel draws it, badge and all, so the pill goes up and down with the icon.
+        let bouncing = item.url.map { hiddenIconPaths.contains($0.path) } ?? false
+        if let badge = item.badge, !bouncing { DockBadgeArt.draw(badge, near: rect, tile: tile) }
     }
 
     /// An icon; pressed, it darkens by about 40 % black over the artwork (measured on the real Dock), not by fading.
@@ -196,18 +198,6 @@ final class DockReplicaView: NSView, NSDraggingSource {
             return true
         }
         dark.draw(in: rect)
-    }
-
-    /// The count: a red pill on the icon's top-right corner, as the Dock draws it.
-    private func drawBadge(_ text: String, near icon: CGRect) {
-        let h = max(14, (tile * 0.34).rounded())
-        let font = NSFont.systemFont(ofSize: (h * 0.62).rounded(), weight: .semibold)
-        let s = NSAttributedString(string: TaskbarBadge.text(text), attributes: [.font: font, .foregroundColor: NSColor.white])
-        let w = max(h, s.size().width + h * 0.5)
-        let rect = CGRect(x: icon.maxX - w * 0.75, y: icon.maxY - h * 0.75, width: w, height: h)
-        NSColor.systemRed.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: h / 2, yRadius: h / 2).fill()
-        s.draw(at: NSPoint(x: rect.midX - s.size().width / 2, y: rect.midY - s.size().height / 2))
     }
 
     private func drawSymbol(_ name: String, in rect: CGRect, size: CGFloat, alpha: CGFloat = 0.85) {
@@ -278,7 +268,9 @@ final class DockReplicaView: NSView, NSDraggingSource {
         guard slot?.target != hovered else { return }
         hovered = slot?.target
         if case .item(let item)? = slot?.target {
-            onHover(item, serverRect(slot!.iconRect))
+            // The previews anchor on the tile's whole cell (the shelf's full thickness), not on the picture: a magnified icon
+            // rises above the shelf, and a panel hung on it would move up and down as the pointer crossed the row.
+            onHover(item, serverRect(slot!.rect))
             onLabel(item, screenRect(slot!.iconRect))
         } else {
             onHover(nil, .zero)

@@ -92,9 +92,27 @@ final class DockReplicaReveal {
         if let shelf = shownFrame(), let screen = screenFrame() {
             onShelf = DockReplicaRevealPlan.dockArea(shelf: shelf, screen: screen, edge: edge()).contains(mouse)
         }
-        plan.update(pointerAtEdge: atEdge, pointerOnShelf: onShelf, held: held(), now: now)
+        let isHeld = held()
+        let wasShown = plan.isShown
+        plan.update(pointerAtEdge: atEdge, pointerOnShelf: onShelf, held: isHeld, now: now)
+        note(wasShown: wasShown, held: isHeld, atEdge: atEdge, onShelf: onShelf, mouse: mouse)
         onFraction(plan.fraction(now: now))
         scheduleFollowUps(now: now)
+    }
+
+    private var lastHeld = false
+
+    /// Every show and hide, and every change of the hold, with what the plan was fed: a shelf that did something odd is then
+    /// explained by the log, not by a guess (the pointer's place, whether it was at the edge or on the shelf, what was holding it).
+    private func note(wasShown: Bool, held: Bool, atEdge: Bool, onShelf: Bool, mouse: NSPoint) {
+        guard plan.autohide else { return }
+        let shown = plan.isShown
+        guard shown != wasShown || held != lastHeld else { return }
+        let state = shown != wasShown ? (shown ? "shown" : "hidden") : "still \(shown ? "shown" : "hidden")"
+        FeatureLog.append("taskbar.log", "reveal: \(state); at edge \(atEdge), on shelf \(onShelf), held \(held)"
+                          + (held != lastHeld ? " (was \(lastHeld))" : "")
+                          + ", pointer (\(Int(mouse.x)), \(Int(mouse.y))), edge \(edge()), delay \(plan.delay)")
+        lastHeld = held
     }
 
     private func scheduleFollowUps(now: Date) {
