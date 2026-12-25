@@ -49,7 +49,7 @@ final class TaskbarBounce {
         required init?(coder: NSCoder) { fatalError() }
         override func draw(_ dirtyRect: NSRect) {
             image.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
-            if let badge { DockBadgeArt.draw(badge, near: iconRect, tile: tile) }
+            if let badge { DockBadgeArt.draw(badge, near: iconRect) }
         }
     }
 
@@ -57,7 +57,7 @@ final class TaskbarBounce {
         guard let path = item.url?.path, runs[path] == nil else { return }
         let jump = (frame.height * Self.heightRatio).rounded()
         // Room for the pill, which sticks out past the icon's top-right corner.
-        let over = item.badge == nil ? 0 : DockBadgeArt.overhang(tile: frame.height)
+        let over = item.badge == nil ? 0 : DockBadgeArt.overhang(icon: frame.height)
         let panel = NSPanel(contentRect: NSRect(x: frame.minX, y: frame.minY, width: frame.width + over, height: frame.height + jump + over),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)

@@ -30,6 +30,10 @@ final class DockReplicaPanel: TaskbarDisplay {
     private var magnification = 0.0
     private var magnificationTarget = 0.0
     private var magnificationTicker: FrameTicker?
+    /// Tiles gliding to new places after an app opened or quit: what it moves from and to, and when it began.
+    private var glide: (from: DockReplicaLayoutResult, to: DockReplicaLayoutResult, start: Date)?
+    private var glideTicker: FrameTicker?
+    private var glideFrames = 0
     private(set) var screen: NSScreen?
     private var wasHidden = false
     var holdsShown: () -> Bool = { false }
@@ -247,6 +251,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     }
 
     func hide() {
+        glideTicker?.stop(); glideTicker = nil; glide = nil
         reveal?.stop()
         reveal = nil
         panel?.orderOut(nil)
@@ -255,6 +260,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     }
 
     func close() {
+        glideTicker?.stop(); glideTicker = nil; glide = nil
         magnificationTicker?.stop(); magnificationTicker = nil
         optionTimer?.invalidate(); optionTimer = nil
         reveal?.stop()
@@ -286,9 +292,53 @@ final class DockReplicaPanel: TaskbarDisplay {
         let result = DockReplicaLayout.layout(items: ordered, hasEye: showsEye, tile: CGFloat(tileOverride ?? preferences.tileSize),
                                               orientation: preferences.orientation, screen: screen.frame,
                                               menuBarInset: menuBarInset(screen))
+        let before = layout
         layout = result
+        // Laid out again with the same tiles while they glide (the Dock's list is read again): it carries on to the new places.
+        if let g = glide, !DockReplicaGlide.changesTiles(from: g.to, to: result), panel?.isVisible == true, slide >= 1 {
+            glide?.to = result
+            return
+        }
+        // An app opened or quit (or the order changed) while the shelf is up: the tiles glide, as the real Dock's do.
+        if let before, panel?.isVisible == true, slide >= 1, DockReplicaGlide.changesTiles(from: before, to: result) {
+            return beginGlide(from: before, to: result)
+        }
+        if glide != nil { endGlide() }
         if magnification > 0, preferences.magnification { return relayoutMagnified() }
         render(result, bounds: result.shelf)
+    }
+
+    /// Glide from `old` to `new`; one already under way carries on from where it has got to.
+    private func beginGlide(from old: DockReplicaLayoutResult, to new: DockReplicaLayoutResult) {
+        var from = old
+        if let g = glide { from = DockReplicaGlide.between(from: g.from, to: g.to, progress: Date().timeIntervalSince(g.start) / DockReplicaGlide.duration) }
+        glide = (from, new, Date())
+        guard glideTicker == nil else { return }
+        glideFrames = 0
+        let ticker = FrameTicker { [weak self] _ in self?.glideStep() }
+        glideTicker = ticker
+        ticker.start(screen: screen)
+        glideStep()
+    }
+
+    private func glideStep() {
+        guard let g = glide else { return endGlide() }
+        let progress = Date().timeIntervalSince(g.start) / DockReplicaGlide.duration
+        if progress >= 1 { return endGlide() }
+        let frame = DockReplicaGlide.between(from: g.from, to: g.to, progress: progress)
+        glideFrames += 1
+        render(frame, bounds: frame.shelf)
+    }
+
+    /// Settled: the tiles in their places (magnified again if the pointer is on them).
+    private func endGlide() {
+        glideTicker?.stop(); glideTicker = nil
+        guard let g = glide else { return }
+        glide = nil
+        FeatureLog.append("taskbar.log", "tiles glided: \(glideFrames) frames in "
+                          + String(format: "%.3f", Date().timeIntervalSince(g.start)) + " s")
+        if let layout { render(layout, bounds: layout.shelf) }
+        if magnification > 0, preferences.magnification { relayoutMagnified() }
     }
 
     static func rimFrame(shelf: CGRect, orientation: DockOrientation) -> CGRect {
@@ -425,7 +475,8 @@ final class DockReplicaPanel: TaskbarDisplay {
     }
 
     private func relayoutMagnified() {
-        guard let base = layout, let screen else { return }
+        // The tiles are gliding to new places: the glide draws every frame until they are there.
+        guard glide == nil, let base = layout, let screen else { return }
         guard preferences.magnification, magnification > 0 else { return render(base, bounds: base.shelf) }
         let mouse = NSEvent.mouseLocation
         let along = preferences.orientation == .bottom ? mouse.x : mouse.y

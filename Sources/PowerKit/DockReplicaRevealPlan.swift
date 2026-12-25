@@ -2,12 +2,13 @@ import Foundation
 
 /// When the replica shelf slides into view and away, for a person whose Dock auto-hides. Pure: the pointer and the clock go in,
 /// the shelf's position (0 hidden … 1 shown) comes out. Measured on the real Dock (docs/dock-replica-metrics.md): it slides about
-/// 0.23 s, easing out, both ways; it starts to show a moment after the pointer reaches the screen's edge (plus the person's own
+/// 0.23 s, easing in and out (slow, fast, slow), both ways; it starts to show a moment after the pointer reaches the screen's edge (plus the person's own
 /// `autohide-delay`), and starts to hide at once when the pointer leaves.
 public struct DockReplicaRevealPlan {
     public static let slideDuration: TimeInterval = 0.23
-    /// The wait before it starts moving with no delay set (about 0.15 s measured, event latency included).
-    public static let baseLatency: TimeInterval = 0.1
+    /// The wait before it starts moving with no delay set: the real Dock starts about 0.17 s after the pointer reaches the edge
+    /// (measured over six runs); the pointer event itself takes a few hundredths of that.
+    public static let baseLatency: TimeInterval = 0.16
 
     /// Where the pointer counts as being on the Dock: the shelf (and what rises from it) joined to the screen's edge it sits near,
     /// so the few points between the edge and the shelf are part of it. Without them the pointer, moving from the edge up to a tile,
@@ -81,7 +82,7 @@ public struct DockReplicaRevealPlan {
     public func fraction(now: Date) -> Double {
         let target: Double = isShown ? 1 : 0
         let t = min(1, max(0, now.timeIntervalSince(start) / Self.slideDuration))
-        let eased = 1 - (1 - t) * (1 - t)   // ease-out
+        let eased = t * t * (3 - 2 * t)   // ease in and out, as the real Dock's slide is (measured: half way at half the time)
         return from + (target - from) * eased
     }
 

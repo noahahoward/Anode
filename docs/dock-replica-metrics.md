@@ -25,7 +25,7 @@ The owner's Dock: tilesize 88, largesize 87, magnification off, bottom, auto-hid
 - Row = padding + apps/folders (item width each) + separator + minimized windows + separator + Trash (item width) + padding. With the owner's 16 apps + Trash at tile 88 the shelf is 1622.5 pt wide.
 - **Length limit:** the shelf is at most **0.9125 x screen width** (1642.5 pt of 1800). Past that the tile shrinks so the row fits (tile 96, 112 and 128 all came out at item width 93.16, height 109.16, shelf 1642.5 pt wide).
 - Corner: continuous (squircle) shape; horizontal reach of the corner curve is about 0.31 x shelf height up to a limit of about 28 pt (shelf 30 -> 11, 38 -> 10.5, 46 -> 14, 68 -> 22.5, 84 and up -> 28). Outline: dark shelf, 1 px lighter edge.
-- Running dot: 4 pt circle, centred on the item, its bottom 4 pt above the shelf's bottom edge (tile 88 and 64; assume 3 pt at tile <= 32, not measured). Badge: red circle at the icon's top-right.
+- Running dot: 4 pt circle, centred on the item, its bottom 4 pt above the shelf's bottom edge (tile 88 and 64; assume 3 pt at tile <= 32, not measured). Badge (measured 2026-12-24 from the Dock window's pixels, a probe app with a badge of "3"): a flat red (236, 54, 44) circle 29 pt across for 58 pt of visible art (half the art, 0.4 of the icon frame), its centre 0.25 of its width in from the art's right edge and 0.2 down from its top, a white digit 10 pt tall (font about 0.49 of the circle).
 - Separator: a thin vertical hairline, the item's full width is blank space either side of it.
 
 ## Hover label
@@ -41,7 +41,9 @@ Falloff by distance from the pointer to an item's centre (scale - 1) / (peak - 1
 
 ## Auto-hide (autohide on, no delay key)
 
-Pointer to the bottom edge: the shelf starts moving about 0.15 s later (event latency included) and is fully shown after about 0.23 s of ease-out slide. Pointer away: it starts at once and is gone after about 0.23 s.
+Pointer to the bottom edge: the shelf starts moving about **0.17 s** later and is fully shown about 0.23 s after that. Pointer away: it starts at once (about 0.01 s) and is gone after about 0.23 s.
+The slide is **ease in and out** (smoothstep, 3t^2 - 2t^3: slow, fast, slow), not an ease-out. Measured 2026-12-24 by sampling the Dock list's accessibility frame every 2 ms around a pointer move, averaged over six runs, as the share of the way at 20 ms steps from the pointer event: show 0.03 at 180 ms, 0.17 at 220, 0.40 at 260, 0.64 at 300, 0.87 at 340, 0.98 at 380; hide 0.13 at 60 ms, 0.32 at 100, 0.61 at 140, 0.83 at 180, 0.97 at 220.
+(The replica's window position measured the same way matches within about 0.03 at every step.)
 With `autohide-delay` set the start waits that long (not measured separately).
 
 ## Not measured
@@ -97,3 +99,7 @@ Method: a borderless window at the floating level covering the bottom 240 pt in 
 - `NSGlassEffectView.style = .clear` and the private `_variant` values do not match (no lensing, or far too bright); `tintColor`'s alpha is ignored.
 - Not measured: the light appearance (the replica keeps the system glass there), a Dock over a bright wallpaper, the exact refraction (the system's defaults are used; the replica shows a faint horizontal fold about 15 pt below the top edge that the real Dock does not).
 - The eye button no longer counts toward the 0.9125 length cap (it made the tiles shrink: shelf 102 pt instead of 108).
+
+## Opening and quitting an app
+
+A new tile is in the list about 0.09 s after the app starts, and the other tiles settle into their new places over about **0.34 s**, fastest in the middle (ease in and out). Measured 2026-12-24 by sampling the Finder and Trash tiles' x every 3 ms while a probe app opened. The replica glides its tiles the same way (`DockReplicaGlide`); a new tile's icon grows in on its place.

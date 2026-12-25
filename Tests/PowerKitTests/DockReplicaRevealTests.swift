@@ -62,13 +62,17 @@ final class DockReplicaRevealTests: XCTestCase {
         XCTAssertFalse(plan.isShown)
     }
 
-    func testTheSlideTakesTheMeasuredTimeAndEasesOut() {
+    func testTheSlideTakesTheMeasuredTimeAndEasesInAndOut() {
         var plan = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
         plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
         plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.2))
         let begin = at(1.2)
         XCTAssertEqual(plan.fraction(now: begin), 0, accuracy: 1e-9)
-        XCTAssertGreaterThan(plan.fraction(now: begin.addingTimeInterval(0.115)), 0.7)
+        // The real Dock's slide, averaged over runs: about 0.1 a fifth of the way in, half at half the time, 0.9 four fifths in.
+        let d = DockReplicaRevealPlan.slideDuration
+        XCTAssertEqual(plan.fraction(now: begin.addingTimeInterval(d * 0.5)), 0.5, accuracy: 1e-6)
+        XCTAssertLessThan(plan.fraction(now: begin.addingTimeInterval(d * 0.2)), 0.15, "it starts slowly")
+        XCTAssertGreaterThan(plan.fraction(now: begin.addingTimeInterval(d * 0.8)), 0.85, "and is nearly there before the end")
         XCTAssertEqual(plan.fraction(now: begin.addingTimeInterval(DockReplicaRevealPlan.slideDuration)), 1, accuracy: 1e-9)
         XCTAssertFalse(plan.isSliding(now: begin.addingTimeInterval(0.3)))
     }

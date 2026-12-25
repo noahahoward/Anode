@@ -185,7 +185,7 @@ final class DockReplicaView: NSView, NSDraggingSource {
         }
         // While the icon bounces the bounce panel draws it, badge and all, so the pill goes up and down with the icon.
         let bouncing = item.url.map { hiddenIconPaths.contains($0.path) } ?? false
-        if let badge = item.badge, !bouncing { DockBadgeArt.draw(badge, near: rect, tile: tile) }
+        if let badge = item.badge, !bouncing { DockBadgeArt.draw(badge, near: rect) }
     }
 
     /// An icon; pressed, it darkens by about 40 % black over the artwork (measured on the real Dock), not by fading.
