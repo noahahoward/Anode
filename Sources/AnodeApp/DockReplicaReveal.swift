@@ -16,7 +16,7 @@ final class DockReplicaReveal {
     /// 0 hidden … 1 shown.
     var onFraction: (Double) -> Void = { _ in }
     private var monitors: [Any] = []
-    private var slideTimer: Timer?
+    private var slideTicker: FrameTicker?
     private var checkTimer: Timer?
 
     init(autohide: Bool, delay: TimeInterval) {
@@ -36,7 +36,7 @@ final class DockReplicaReveal {
 
     func stop() {
         stopListening()
-        slideTimer?.invalidate(); slideTimer = nil
+        slideTicker?.stop(); slideTicker = nil
         hopTimer?.invalidate(); hopTimer = nil
     }
 
@@ -122,13 +122,26 @@ final class DockReplicaReveal {
             RunLoop.main.add(t, forMode: .common)
             checkTimer = t
         }
-        if plan.isSliding(now: now), slideTimer == nil {
-            slideTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
-                guard let self else { return timer.invalidate() }
+        if plan.isSliding(now: now), slideTicker == nil {
+            // One step per frame of the shelf's own display (120 a second on a ProMotion screen), not a 60 Hz timer.
+            var frames = 0
+            let began = Date()
+            let ticker = FrameTicker { [weak self] _ in
+                guard let self else { return }
                 let now = Date()
+                frames += 1
                 self.onFraction(self.plan.fraction(now: now))
-                if !self.plan.isSliding(now: now) { timer.invalidate(); self.slideTimer = nil }
+                if !self.plan.isSliding(now: now) {
+                    self.slideTicker?.stop(); self.slideTicker = nil
+                    // Frames per second the slide really ran at: 120 on a ProMotion display, 60 otherwise.
+                    let took = now.timeIntervalSince(began)
+                    FeatureLog.append("taskbar.log", "reveal: slide ran \(frames) frames in \(String(format: "%.3f", took)) s"
+                                      + " (\(String(format: "%.0f", Double(frames) / max(took, 0.001))) per second)")
+                }
             }
+            slideTicker = ticker
+            let frame = screenFrame()
+            ticker.start(screen: NSScreen.screens.first { $0.frame == frame } ?? NSScreen.main)
         }
     }
 }

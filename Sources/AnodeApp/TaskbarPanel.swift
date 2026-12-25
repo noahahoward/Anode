@@ -35,12 +35,12 @@ final class TaskbarPanel: TaskbarDisplay {
     func iconFrameOnScreen(of item: TaskbarItem) -> NSRect? { view.iconFrameOnScreen(of: item) }
     func iconImage(of item: TaskbarItem) -> NSImage? { view.iconImage(of: item) }
 
-    /// Opened from the bar's top edge, under the pointer's column: the bar is at the bottom of the screen, so AppKit puts the
-    /// menu above that point, clear of the icons (a menu opened at the pointer covered half the bar, and its submenu was
-    /// pushed up away from the entry that opened it).
+    /// Opened from the bar's top edge, under the pointer's column, wholly above the bar and full length (a menu opened at the
+    /// pointer covered half the bar, and one opened at the edge with no room below is cut short and scrolls).
     func popUp(_ menu: NSMenu, at screenPoint: NSPoint) {
-        guard let window = view.window else { return }
-        let anchor = NSPoint(x: screenPoint.x, y: window.frame.maxY)
+        guard let window = view.window, let screen = window.screen ?? NSScreen.main else { return }
+        let anchor = DockMenuPlacement.topLeft(size: menu.size, pointer: screenPoint, shelf: window.frame, edge: .bottom,
+                                               screen: screen.frame, topLimit: screen.visibleFrame.maxY)
         let inWindow = window.convertFromScreen(NSRect(origin: anchor, size: .zero)).origin
         menu.popUp(positioning: nil, at: view.convert(inWindow, from: nil), in: view)
     }

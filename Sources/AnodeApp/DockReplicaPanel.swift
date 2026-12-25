@@ -29,7 +29,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     private var shownBounds: CGRect?
     private var magnification = 0.0
     private var magnificationTarget = 0.0
-    private var magnificationTimer: Timer?
+    private var magnificationTicker: FrameTicker?
     private(set) var screen: NSScreen?
     private var wasHidden = false
     var holdsShown: () -> Bool = { false }
@@ -255,7 +255,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     }
 
     func close() {
-        magnificationTimer?.invalidate(); magnificationTimer = nil
+        magnificationTicker?.stop(); magnificationTicker = nil
         optionTimer?.invalidate(); optionTimer = nil
         reveal?.stop()
         reveal = nil
@@ -267,15 +267,14 @@ final class DockReplicaPanel: TaskbarDisplay {
         layout = nil
     }
 
-    /// Opened from the shelf's inner edge, level with the pointer along it: above a bottom Dock's tiles, beside a side Dock's.
+    /// Opened from the shelf's inner edge, level with the pointer along it: above a bottom Dock's tiles, beside a side Dock's. It is
+    /// placed by its measured size, wholly on screen, so it is always full length (opened at the shelf's top, AppKit has no room
+    /// below it and shrinks it to a short menu that scrolls).
     func popUp(_ menu: NSMenu, at screenPoint: NSPoint) {
-        guard let window = panel else { return }
-        let anchor: NSPoint
-        switch preferences.orientation {
-        case .bottom: anchor = NSPoint(x: screenPoint.x, y: window.frame.maxY)
-        case .left: anchor = NSPoint(x: window.frame.maxX, y: screenPoint.y)
-        case .right: anchor = NSPoint(x: window.frame.minX - menu.size.width, y: screenPoint.y)
-        }
+        guard let window = panel, let screen = window.screen ?? screen else { return }
+        let anchor = DockMenuPlacement.topLeft(size: menu.size, pointer: screenPoint, shelf: window.frame,
+                                               edge: preferences.orientation, screen: screen.frame,
+                                               topLimit: screen.visibleFrame.maxY)
         let inWindow = window.convertFromScreen(NSRect(origin: anchor, size: .zero)).origin
         menu.popUp(positioning: nil, at: view.convert(inWindow, from: nil), in: view)
     }
@@ -410,15 +409,19 @@ final class DockReplicaPanel: TaskbarDisplay {
     }
 
     private func startMagnificationTimerIfNeeded() {
-        guard magnificationTimer == nil, magnification != magnificationTarget else { return }
-        magnificationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
-            guard let self else { return timer.invalidate() }
-            let step = (1.0 / 60) / 0.15
+        guard magnificationTicker == nil, magnification != magnificationTarget else { return }
+        // Every frame of the display (120 a second on a ProMotion screen); the step follows the time since the last frame, so
+        // the growth takes 0.15 s whatever the rate.
+        let ticker = FrameTicker { [weak self] dt in
+            guard let self else { return }
+            let step = min(dt, 1.0 / 20) / 0.15
             if self.magnification < self.magnificationTarget { self.magnification = min(self.magnificationTarget, self.magnification + step) }
             else { self.magnification = max(self.magnificationTarget, self.magnification - step) }
-            if self.magnification == self.magnificationTarget { timer.invalidate(); self.magnificationTimer = nil }
+            if self.magnification == self.magnificationTarget { self.magnificationTicker?.stop(); self.magnificationTicker = nil }
             self.relayoutMagnified()
         }
+        magnificationTicker = ticker
+        ticker.start(screen: screen)
     }
 
     private func relayoutMagnified() {
