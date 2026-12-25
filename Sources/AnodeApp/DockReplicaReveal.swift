@@ -97,7 +97,7 @@ final class DockReplicaReveal {
         plan.update(pointerAtEdge: atEdge, pointerOnShelf: onShelf, held: isHeld, now: now)
         note(wasShown: wasShown, held: isHeld, atEdge: atEdge, onShelf: onShelf, mouse: mouse)
         onFraction(plan.fraction(now: now))
-        scheduleFollowUps(now: now)
+        scheduleFollowUps(now: now, held: isHeld)
     }
 
     private var lastHeld = false
@@ -115,9 +115,11 @@ final class DockReplicaReveal {
         lastHeld = held
     }
 
-    private func scheduleFollowUps(now: Date) {
+    private func scheduleFollowUps(now: Date, held: Bool) {
         checkTimer?.invalidate(); checkTimer = nil
-        if let next = plan.nextCheck() {
+        // A hold (a preview, a menu) ends on its own, with the pointer at rest: look again soon, or the shelf stays up until the
+        // pointer next moves.
+        if let next = plan.nextCheck() ?? plan.heldCheck(held: held, now: now) {
             let t = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in self?.step() }
             RunLoop.main.add(t, forMode: .common)
             checkTimer = t

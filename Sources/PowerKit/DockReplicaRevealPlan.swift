@@ -67,6 +67,17 @@ public struct DockReplicaRevealPlan {
         return edgeSince.addingTimeInterval(delay + Self.baseLatency)
     }
 
+    /// How often to look again while something holds the shelf up (a preview, a menu, a drag): a hold ends without any pointer
+    /// movement, and a shelf that is only re-read when the pointer moves would stay up, with the pointer at rest elsewhere, until
+    /// the next movement.
+    public static let heldRecheck: TimeInterval = 0.1
+
+    /// When to look again because of a hold: soon, while the shelf is up and held with auto-hide on.
+    public func heldCheck(held: Bool, now: Date) -> Date? {
+        guard autohide, isShown, held else { return nil }
+        return now.addingTimeInterval(Self.heldRecheck)
+    }
+
     public func fraction(now: Date) -> Double {
         let target: Double = isShown ? 1 : 0
         let t = min(1, max(0, now.timeIntervalSince(start) / Self.slideDuration))

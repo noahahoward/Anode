@@ -103,3 +103,28 @@ final class DockReplicaRevealTests: XCTestCase {
         for x in stride(from: 1687.0, through: 1799.5, by: 0.5) { XCTAssertTrue(side.contains(CGPoint(x: x, y: 500)), "x=\(x)") }
     }
 }
+
+final class DockReplicaRevealHoldTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1000)
+
+    func testAHeldShownShelfIsLookedAtAgainSoonSoAHoldThatEndsWithTheShelfStillIsNoticed() {
+        var plan = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: t0.addingTimeInterval(1))
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: t0.addingTimeInterval(1.2))
+        XCTAssertTrue(plan.isShown)
+        let now = t0.addingTimeInterval(2)
+        let next = plan.heldCheck(held: true, now: now)
+        XCTAssertEqual(next?.timeIntervalSince(now) ?? -1, DockReplicaRevealPlan.heldRecheck, accuracy: 1e-6)
+        XCTAssertNil(plan.heldCheck(held: false, now: now), "nothing holds it: nothing to wait for")
+        // The hold ends with the pointer away: the next look hides it.
+        plan.update(pointerAtEdge: false, pointerOnShelf: false, held: false, now: now.addingTimeInterval(0.1))
+        XCTAssertFalse(plan.isShown)
+    }
+
+    func testAHiddenShelfOrOneThatNeverHidesNeedsNoHoldCheck() {
+        let hidden = DockReplicaRevealPlan(autohide: true, delay: 0, now: t0)
+        XCTAssertNil(hidden.heldCheck(held: true, now: t0))
+        let always = DockReplicaRevealPlan(autohide: false, delay: 0, now: t0)
+        XCTAssertNil(always.heldCheck(held: true, now: t0))
+    }
+}
