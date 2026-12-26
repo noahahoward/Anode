@@ -179,6 +179,7 @@ final class DockReplicaPanel: TaskbarDisplay {
         r.edge = { [weak self] in self?.preferences.orientation ?? .bottom }
         r.held = { [weak self] in self?.holdsShown() == true || self?.view.isDragging == true }
         r.onFraction = { [weak self] f in self?.slideTo(CGFloat(f)) }
+        r.verify = { [weak self] in self?.verifySlide() }
         r.hop = { [weak self] target in self?.hop(to: target) }
         return r
     }
@@ -189,6 +190,21 @@ final class DockReplicaPanel: TaskbarDisplay {
         label.hide()
         screen = target
         place()
+    }
+
+    /// The window is where the plan says it is, or it is put there (and the mismatch logged, so a shelf that stayed up or down
+    /// against the plan is in the log). Nothing to check while tiles glide or grow, which move it themselves.
+    private func verifySlide() {
+        guard let panel, let bounds = shownBounds, let reveal, glide == nil, magnificationTicker == nil, reveal.autohide else { return }
+        let fraction = CGFloat(reveal.fraction)
+        let was = slide
+        slide = fraction
+        let expected = slidFrame(bounds)
+        slide = was
+        guard abs(panel.frame.minX - expected.minX) > 1 || abs(panel.frame.minY - expected.minY) > 1 else { return }
+        FeatureLog.append("taskbar.log", "reveal: the window was at (\(Int(panel.frame.minX)), \(Int(panel.frame.minY))) but the plan"
+                          + " (\(String(format: "%.2f", Double(fraction))) in) puts it at (\(Int(expected.minX)), \(Int(expected.minY))); moved")
+        slideTo(fraction)
     }
 
     /// Move the panel along the slide without laying anything out again.

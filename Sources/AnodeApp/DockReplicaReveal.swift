@@ -15,6 +15,8 @@ final class DockReplicaReveal {
     var hop: (NSScreen) -> Void = { _ in }
     /// 0 hidden … 1 shown.
     var onFraction: (Double) -> Void = { _ in }
+    /// Check the window is where the plan says: called when a slide ends and on every timer check.
+    var verify: () -> Void = {}
     private var monitors: [Any] = []
     private var slideTicker: FrameTicker?
     private var checkTimer: Timer?
@@ -82,8 +84,8 @@ final class DockReplicaReveal {
         hopTimer = Timer.scheduledTimer(withTimeInterval: Self.hopDwell, repeats: false) { [weak self] _ in self?.step() }
     }
 
-    /// Look at the pointer now.
-    func step() {
+    /// Look at the pointer now. `byTimer`: no pointer event came, the timer looked.
+    func step(byTimer: Bool = false) {
         let now = Date()
         let mouse = NSEvent.mouseLocation
         followPointer(mouse, now: now)
@@ -95,8 +97,9 @@ final class DockReplicaReveal {
         let isHeld = held()
         let wasShown = plan.isShown
         plan.update(pointerAtEdge: atEdge, pointerOnShelf: onShelf, held: isHeld, now: now)
-        note(wasShown: wasShown, held: isHeld, atEdge: atEdge, onShelf: onShelf, mouse: mouse)
+        note(wasShown: wasShown, held: isHeld, atEdge: atEdge, onShelf: onShelf, mouse: mouse, byTimer: byTimer)
         onFraction(plan.fraction(now: now))
+        if byTimer { verify() }
         scheduleFollowUps(now: now, held: isHeld)
     }
 
@@ -104,11 +107,12 @@ final class DockReplicaReveal {
 
     /// Every show and hide, and every change of the hold, with what the plan was fed: a shelf that did something odd is then
     /// explained by the log, not by a guess (the pointer's place, whether it was at the edge or on the shelf, what was holding it).
-    private func note(wasShown: Bool, held: Bool, atEdge: Bool, onShelf: Bool, mouse: NSPoint) {
+    private func note(wasShown: Bool, held: Bool, atEdge: Bool, onShelf: Bool, mouse: NSPoint, byTimer: Bool) {
         guard plan.autohide else { return }
         let shown = plan.isShown
         guard shown != wasShown || held != lastHeld else { return }
         let state = shown != wasShown ? (shown ? "shown" : "hidden") : "still \(shown ? "shown" : "hidden")"
+            + (byTimer && shown != wasShown ? " by the timer (no pointer event came)" : "")
         FeatureLog.append("taskbar.log", "reveal: \(state); at edge \(atEdge), on shelf \(onShelf), held \(held)"
                           + (held != lastHeld ? " (was \(lastHeld))" : "")
                           + ", pointer (\(Int(mouse.x)), \(Int(mouse.y))), edge \(edge()), delay \(plan.delay)")
@@ -117,12 +121,17 @@ final class DockReplicaReveal {
 
     private func scheduleFollowUps(now: Date, held: Bool) {
         checkTimer?.invalidate(); checkTimer = nil
-        // A hold (a preview, a menu) ends on its own, with the pointer at rest: look again soon, or the shelf stays up until the
-        // pointer next moves.
-        if let next = plan.nextCheck() ?? plan.heldCheck(held: held, now: now) {
-            let t = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in self?.step() }
+        // Look again with no pointer event too: a hold (a preview, a menu) ends on its own, and the pointer can leave without an
+        // event reaching us (moved by another program, or a menu being tracked); either would leave the shelf up.
+        if let next = plan.nextCheck() ?? plan.recheck(held: held, now: now) {
+            let t = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in self?.step(byTimer: true) }
             RunLoop.main.add(t, forMode: .common)
             checkTimer = t
+        }
+        // A slide that is over leaves no ticker behind: a stalled display link must not stop the next slide from starting.
+        if !plan.isSliding(now: now), let ticker = slideTicker {
+            ticker.stop(); slideTicker = nil
+            FeatureLog.append("taskbar.log", "reveal: a slide ticker was still running after its slide ended; stopped")
         }
         if plan.isSliding(now: now), slideTicker == nil {
             // One step per frame of the shelf's own display (120 a second on a ProMotion screen), not a 60 Hz timer.
@@ -135,6 +144,7 @@ final class DockReplicaReveal {
                 self.onFraction(self.plan.fraction(now: now))
                 if !self.plan.isSliding(now: now) {
                     self.slideTicker?.stop(); self.slideTicker = nil
+                    self.verify()
                     // Frames per second the slide really ran at: 120 on a ProMotion display, 60 otherwise.
                     let took = now.timeIntervalSince(began)
                     FeatureLog.append("taskbar.log", "reveal: slide ran \(frames) frames in \(String(format: "%.3f", took)) s"

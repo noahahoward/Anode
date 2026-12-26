@@ -72,11 +72,15 @@ public struct DockReplicaRevealPlan {
     /// movement, and a shelf that is only re-read when the pointer moves would stay up, with the pointer at rest elsewhere, until
     /// the next movement.
     public static let heldRecheck: TimeInterval = 0.1
+    /// How often to look again while the shelf is simply up: the pointer can leave without a movement event reaching the app (it
+    /// was moved by another program, or a menu was being tracked), and the shelf must still go down.
+    public static let shownRecheck: TimeInterval = 0.25
 
-    /// When to look again because of a hold: soon, while the shelf is up and held with auto-hide on.
-    public func heldCheck(held: Bool, now: Date) -> Date? {
-        guard autohide, isShown, held else { return nil }
-        return now.addingTimeInterval(Self.heldRecheck)
+    /// When to look at the pointer again, whatever the pointer's events: soon while the shelf is up and held, a little less soon
+    /// while it is merely up with auto-hide on; never while it is away or does not hide.
+    public func recheck(held: Bool, now: Date) -> Date? {
+        guard autohide, isShown else { return nil }
+        return now.addingTimeInterval(held ? Self.heldRecheck : Self.shownRecheck)
     }
 
     public func fraction(now: Date) -> Double {
