@@ -102,8 +102,14 @@ final class TaskbarRuntime {
     /// is on (two preference reads) and keeps the real Dock hidden with the person's new choice in the record.
     private func watchPersonsDockChoice() {
         autohideTimer?.invalidate()
-        autohideTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.state.reconcile() }
+        autohideTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.keepDockHidden() }
         autohideTimer?.tolerance = 1.5
+    }
+
+    /// One look: the person's change of auto-hide is kept in the record; no record at all while the taskbar is on means something
+    /// put the real Dock back under this run (an earlier Anode's watchdog, a crash's recovery), so it is hidden again.
+    func keepDockHidden() {
+        if state.isApplied { state.reconcile() } else { state.enable() }
     }
 
     func shutdown() {

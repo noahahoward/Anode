@@ -5,8 +5,14 @@ import CoreGraphics
 public enum DockReplicaMetrics {
     /// The shelf's distance from the screen's edge.
     public static let edgeGap: CGFloat = 5
-    /// The longest the shelf gets, as a share of the screen's length along its edge; past it the tiles shrink.
-    public static let maxLengthShare: CGFloat = 0.9125
+    /// The longest a bottom Dock's shelf gets: the screen's width less twice (the shelf's thickness less `sideMarginLess`); past it
+    /// the tiles shrink. Two measurements on a 1800 pt screen fit it (a fixed share of the width does not): tile 89.16, thickness
+    /// 109.16, shelf 1642.5 (16 apps), and tile 80.5, thickness 100.5, shelf 1660.1 (18 apps). So the margin at each end is 78.7
+    /// then 70.0: always the thickness less 30.5.
+    public static let sideMarginLess: CGFloat = 30.5
+    public static func maxLength(alongWidth width: CGFloat, thickness: CGFloat) -> CGFloat {
+        width - 2 * max(0, thickness - sideMarginLess)
+    }
     /// A side Dock leaves this much at each end of its edge (below the menu bar, above the screen's bottom): measured on a left Dock
     /// of 1046 pt on a 1130 pt high usable edge. The bottom Dock's margin is a share of the width instead (above).
     public static let sideEndMargin: CGFloat = 42

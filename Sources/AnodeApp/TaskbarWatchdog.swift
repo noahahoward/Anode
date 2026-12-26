@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import PowerKit
@@ -10,6 +11,11 @@ import PowerKit
 /// with no bar over it. So while the bar is on, Anode starts itself again with `--taskbar-watchdog <its pid>`. That process
 /// does nothing and costs nothing until Anode's pid exits (it sleeps in the kernel, it does not poll). Then, if the record
 /// of the person's own settings is still there, it puts them back, restarts the Dock and exits.
+///
+/// An Anode that ends and is started again at once (a rebuild, a crash the launcher answers, an update that was killed) is not an
+/// end: the watchdog waits a few seconds for the next Anode and, when one is there, leaves the Dock and the record to it. Putting
+/// the Dock back under a new Anode that had already found the record left the real Dock showing over the replica, with nothing
+/// left to hide it again.
 ///
 /// An end that Anode chose is Anode's job: a quit has put the Dock back already, and an update relaunch leaves the Dock
 /// pinned on purpose, so Anode ends the watchdog first with `stopSignal` and it exits without touching anything. SIGTERM is
@@ -71,10 +77,34 @@ enum TaskbarWatchdog {
         return parent
     }
 
-    /// What the watchdog does once Anode has ended: the same as an uninstall does, put back whatever is still recorded.
-    /// Nothing recorded, nothing touched.
-    static func afterAnodeEnded(state: TaskbarDockState) {
-        if state.isApplied { state.disable() }
+    /// How long the watchdog waits for a next Anode before it puts the Dock back, and how often it looks.
+    static let handoverWait: TimeInterval = 8
+    static let handoverLook: TimeInterval = 0.25
+
+    /// What the watchdog does once Anode has ended: the same as an uninstall does, put back whatever is still recorded, unless
+    /// another Anode takes over within `wait` (it has found the record and carries on). Nothing recorded, nothing touched.
+    /// Returns true when it put the Dock back.
+    @discardableResult
+    static func afterAnodeEnded(state: TaskbarDockState, successorRunning: () -> Bool = { false },
+                                wait: TimeInterval = 0, look: TimeInterval = handoverLook,
+                                pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) -> Bool {
+        guard state.isApplied else { return false }
+        var waited: TimeInterval = 0
+        while true {
+            if successorRunning() { return false }
+            if waited >= wait { break }
+            pause(look)
+            waited += look
+        }
+        state.disable()
+        return true
+    }
+
+    /// Another Anode (not the one that ended) is running.
+    static func anotherAnodeIsRunning(ended parent: pid_t) -> Bool {
+        guard let id = Bundle.main.bundleIdentifier else { return false }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .contains { $0.processIdentifier != parent && $0.processIdentifier != getpid() && !$0.isTerminated }
     }
 
     /// Among the first things the program does. Returns at once unless the flag is there; with it, never returns.
@@ -94,9 +124,9 @@ enum TaskbarWatchdog {
         }) {
         case .exited:
             let state = TaskbarDockState(settings: LiveDockSettings(), records: DefaultsTaskbarRecords())
-            let applied = state.isApplied
-            afterAnodeEnded(state: state)
-            if applied {
+            let restored = afterAnodeEnded(state: state, successorRunning: { anotherAnodeIsRunning(ended: parent) },
+                                           wait: handoverWait)
+            if restored {
                 FeatureLog.append("taskbar.log", "watchdog: Anode ended without quitting, the Dock was put back")
                 // The restart is a command started without waiting for it; give it the moment it takes before this ends.
                 Thread.sleep(forTimeInterval: 2)

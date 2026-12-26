@@ -37,7 +37,7 @@ final class DockReplicaLayoutTests: XCTestCase {
     /// The eye is Anode's own: a row that fits the real Dock's limit keeps its tile size even though the eye makes the shelf longer.
     func testTheEyeNeverMakesTheTilesShrink() {
         let without = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 64, orientation: .bottom, screen: screen)
-        let narrow = CGRect(x: 0, y: 0, width: (without.shelf.width + 4) / DockReplicaMetrics.maxLengthShare, height: 900)
+        let narrow = CGRect(x: 0, y: 0, width: without.shelf.width + 4 + 2 * (without.shelf.height - DockReplicaMetrics.sideMarginLess), height: 900)
         let fits = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 64, orientation: .bottom, screen: narrow)
         let withEye = DockReplicaLayout.layout(items: items(), hasEye: true, tile: 64, orientation: .bottom, screen: narrow)
         XCTAssertEqual(fits.tile, 64, accuracy: 0.01)
@@ -46,13 +46,25 @@ final class DockReplicaLayoutTests: XCTestCase {
     }
 
     func testARowTooLongForTheScreenShrinksTheTileToTheRealDocksLimit() {
-        // The real Dock at tile 128: the shelf is 0.9125 of the screen (1642.5 pt) and each tile slot 93.16 pt.
+        // The real Dock at tile 128 with 16 apps: a shelf of 1642.5 pt and each tile slot 93.16 pt.
         let r = DockReplicaLayout.layout(items: items(), hasEye: false, tile: 128, orientation: .bottom, screen: screen)
         XCTAssertEqual(r.shelf.width, 1642.5, accuracy: 0.5)
         XCTAssertEqual(r.slots[0].rect.width, 93.16, accuracy: 0.3)
         XCTAssertLessThan(r.tile, 128)
         XCTAssertGreaterThanOrEqual(r.shelf.minX, 0)
         XCTAssertLessThanOrEqual(r.shelf.maxX, screen.maxX)
+    }
+
+    /// Measured on the real Dock (tile 128 asked for, 18 apps, a separator, the Trash, 1800 pt wide): tiles of 80.5 in slots of
+    /// 84.5, a shelf of 1660 pt, its first slot starting 78 pt from the screen's edge.
+    func testTheRealDocksLimitAt18AppsPutsTheFirstSlotAt78() {
+        let r = DockReplicaLayout.layout(items: items(apps: 18), hasEye: false, tile: 128, orientation: .bottom, screen: screen)
+        XCTAssertEqual(r.tile, 80.5, accuracy: 0.2)
+        XCTAssertEqual(r.shelf.width, 1660, accuracy: 1)
+        XCTAssertEqual(r.slots[0].rect.width, 84.5, accuracy: 0.2)
+        XCTAssertEqual(r.slots[0].rect.minX, 78, accuracy: 0.5)
+        XCTAssertEqual(r.slots[18].rect.width, 38.6, accuracy: 0.3, "the separator")
+        XCTAssertEqual(r.slots[19].rect.minX, 1637, accuracy: 1, "the Trash")
     }
 
     func testTheEyeIsTheLastSlotAndKeepsItsPlaceInsideTheShelf() {

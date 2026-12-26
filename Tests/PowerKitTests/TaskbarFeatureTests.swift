@@ -206,6 +206,47 @@ final class TaskbarFeatureTests: XCTestCase {
         XCTAssertEqual(dock.restarts, 1)
     }
 
+    func testTheWatchdogLeavesTheDockToAnAnodeThatStartsWithinTheWait() {
+        let dock = FakeDock(), records = FakeRecords()
+        records.record = TaskbarDockRecord(autohide: false, autohideDelay: nil)
+        dock.autohide = true; dock.autohideDelay = TaskbarDockState.hiddenDelay
+        var looks = 0
+        let restored = TaskbarWatchdog.afterAnodeEnded(state: TaskbarDockState(settings: dock, records: records),
+                                                       successorRunning: { looks += 1; return looks >= 4 },
+                                                       wait: 8, look: 0.25, pause: { _ in })
+        XCTAssertFalse(restored)
+        XCTAssertEqual(dock.restarts, 0, "the next Anode found the record and carries on; the Dock is not put back under it")
+        XCTAssertNotNil(records.record)
+        XCTAssertEqual(dock.autohideDelay, TaskbarDockState.hiddenDelay)
+    }
+
+    func testTheWatchdogPutsTheDockBackWhenNoAnodeFollowsWithinTheWait() {
+        let dock = FakeDock(), records = FakeRecords()
+        records.record = TaskbarDockRecord(autohide: false, autohideDelay: nil)
+        dock.autohide = true; dock.autohideDelay = TaskbarDockState.hiddenDelay
+        var paused: TimeInterval = 0
+        let restored = TaskbarWatchdog.afterAnodeEnded(state: TaskbarDockState(settings: dock, records: records),
+                                                       successorRunning: { false }, wait: 8, look: 0.25, pause: { paused += $0 })
+        XCTAssertTrue(restored)
+        XCTAssertEqual(paused, 8, accuracy: 0.001)
+        XCTAssertEqual(dock.autohide, false)
+        XCTAssertNil(records.record)
+    }
+
+    func testARunWhoseRecordWasTakenBackHidesTheDockAgain() throws {
+        let r = try rig(enabled: true)
+        r.runtime.launch()
+        // An earlier Anode's watchdog puts the Dock back under this run.
+        r.dock.autohide = false; r.dock.autohideDelay = nil
+        r.records.record = nil
+        let restartsBefore = r.dock.restarts
+        r.runtime.keepDockHidden()
+        XCTAssertEqual(r.dock.autohide, true)
+        XCTAssertEqual(r.dock.autohideDelay, TaskbarDockState.hiddenDelay)
+        XCTAssertNotNil(r.records.record)
+        XCTAssertEqual(r.dock.restarts, restartsBefore + 1)
+    }
+
     func testWhenAnodeQuitCleanlyTheWatchdogTouchesNothing() {
         let dock = FakeDock(), records = FakeRecords()
         TaskbarWatchdog.afterAnodeEnded(state: TaskbarDockState(settings: dock, records: records))

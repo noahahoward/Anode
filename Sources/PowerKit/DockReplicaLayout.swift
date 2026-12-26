@@ -39,8 +39,11 @@ public enum DockReplicaLayout {
     public static func layout(items: [TaskbarItem], hasEye: Bool, tile: CGFloat, orientation: DockOrientation,
                               screen: CGRect, menuBarInset: CGFloat = 0) -> DockReplicaLayoutResult {
         let horizontal = orientation == .bottom
-        let available = horizontal ? screen.width * DockReplicaMetrics.maxLengthShare
-                                   : screen.height - menuBarInset - 2 * DockReplicaMetrics.sideEndMargin
+        // A bottom Dock's limit follows the tile (the thicker the shelf, the wider the margin it leaves at each end).
+        func available(_ e: CGFloat) -> CGFloat {
+            horizontal ? DockReplicaMetrics.maxLength(alongWidth: screen.width, thickness: DockReplicaMetrics.shelfThickness(tile: e))
+                       : screen.height - menuBarInset - 2 * DockReplicaMetrics.sideEndMargin
+        }
 
         func lengths(_ e: CGFloat) -> [CGFloat] {
             var out = items.map { $0.kind == .separator ? DockReplicaMetrics.separatorLength(tile: e) : DockReplicaMetrics.itemLength(tile: e) }
@@ -54,11 +57,11 @@ public enum DockReplicaLayout {
         }
 
         var e = tile
-        if realTotal(e) > available {
+        if realTotal(e) > available(e) {
             var lo: CGFloat = 1, hi = tile
             for _ in 0..<40 {
                 let mid = (lo + hi) / 2
-                if realTotal(mid) > available { hi = mid } else { lo = mid }
+                if realTotal(mid) > available(mid) { hi = mid } else { lo = mid }
             }
             e = lo
         }
