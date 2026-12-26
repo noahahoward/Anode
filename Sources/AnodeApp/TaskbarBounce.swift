@@ -2,37 +2,43 @@ import AppKit
 import QuartzCore
 import PowerKit
 
-/// The Dock's launch bounce for an app clicked on the bar: the icon hops up and down until the app has finished starting.
+/// The Dock's launch bounce for an app that is starting: the icon hops up and down until the app has finished starting.
 /// The hop goes above the bar, so the icon is drawn by a small panel of its own over the bar's tile (which stops drawing it
 /// meanwhile); the panel takes no clicks and is gone when the hop ends.
 final class TaskbarBounce {
     private struct Run {
         let panel: NSPanel
+        /// The layer that hops: it is hidden by an animation of its own at the end of the hop, so a busy main thread cannot let
+        /// the icon start another hop before the panel is taken down.
+        let layer: CALayer?
         let start: Date
         let bundleID: String?
+        /// When the panel goes, once the app is up: the end of the hop it is in. Nil while the app is still starting.
+        var endsAt: Date?
     }
 
-    /// One hop: up, down, then a short rest.
+    /// One hop: up and down with no rest, 0.70 s each, measured on the real Dock.
     static let hop: TimeInterval = 0.7
-    /// It never stops before two hops, so a fast launch still reads as a bounce.
-    static let minimum: TimeInterval = 1.4
+    /// An app up before its first hop ends still gets that one hop (the real Dock gives a fast app exactly one).
+    static let minimum: TimeInterval = 0.7
     /// An app that never finishes starting does not bounce forever.
     static let timeout: TimeInterval = 20
-    /// How high the icon jumps, as a share of its own height.
-    static let heightRatio: CGFloat = 0.6
+    /// How high the icon jumps, as a share of its own height: 20 pt for the real Dock's 72 pt icon frame (58 pt of art), which is 0.28 of
+    /// the frame.
+    static let heightRatio: CGFloat = 0.28
 
     private var runs: [String: Run] = [:]
     private var timer: Timer?
     /// The paths of the icons being bounced, for the bar to leave undrawn.
     var onChange: (Set<String>) -> Void = { _ in }
 
-    /// Whether the bounce is over: the app is up and has finished launching, after at least two hops and at the end of a hop;
-    /// or too long has passed. Pure, for tests.
-    static func isDone(elapsed: TimeInterval, launched: Bool) -> Bool {
-        if elapsed >= timeout { return true }
-        guard launched, elapsed >= minimum else { return false }
-        let intoHop = elapsed.truncatingRemainder(dividingBy: hop)
-        return intoHop < 0.12 || hop - intoHop < 0.02
+    /// When the bounce ends, as seconds after it started: nil while the app is still starting; once it is up, the end of the hop
+    /// it is in (never before the first hop's end); at the timeout, then. Pure, for tests.
+    static func endTime(elapsed: TimeInterval, launched: Bool) -> TimeInterval? {
+        if elapsed >= timeout { return elapsed }
+        guard launched else { return nil }
+        let hops = max(minimum / hop, (elapsed / hop).rounded(.up))
+        return min(hops * hop, timeout)
     }
 
     /// Draws the icon and, when the app has a count, its pill, so the pill goes up and down with the icon.
@@ -78,20 +84,20 @@ final class TaskbarBounce {
         panel.contentView = content
         panel.orderFrontRegardless()
 
-        // Up fast and slowing, down speeding up, a rest, again.
+        // A parabola: up fast and slowing, down speeding up, and straight into the next hop (the real Dock's hop has no rest).
         let hop = CAKeyframeAnimation(keyPath: "transform.translation.y")
-        hop.values = [0, jump, 0, 0]
-        hop.keyTimes = [0, 0.33, 0.66, 1]
-        hop.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeIn),
-                               CAMediaTimingFunction(name: .linear)]
+        hop.values = [0, jump, 0]
+        hop.keyTimes = [0, 0.5, 1]
+        hop.timingFunctions = [CAMediaTimingFunction(controlPoints: 1 / 3, 2 / 3, 2 / 3, 1),
+                               CAMediaTimingFunction(controlPoints: 1 / 3, 0, 2 / 3, 1 / 3)]
         hop.duration = Self.hop
         hop.repeatCount = .infinity
         picture.layer?.add(hop, forKey: "hop")
 
-        runs[path] = Run(panel: panel, start: Date(), bundleID: item.bundleID)
+        runs[path] = Run(panel: panel, layer: picture.layer, start: Date(), bundleID: item.bundleID)
         onChange(Set(runs.keys))
         if timer == nil {
-            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+            timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in self?.tick() }
         }
     }
 
@@ -103,12 +109,29 @@ final class TaskbarBounce {
     }
 
     private func tick() {
+        let now = Date()
         var finished: [String] = []
         for (path, run) in runs {
-            let launched = run.bundleID.map { id in
-                NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated && $0.isFinishedLaunching }
-            } ?? false
-            if Self.isDone(elapsed: Date().timeIntervalSince(run.start), launched: launched) { finished.append(path) }
+            if run.endsAt == nil {
+                let launched = run.bundleID.map { id in
+                    NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated && $0.isFinishedLaunching }
+                } ?? false
+                if let end = Self.endTime(elapsed: now.timeIntervalSince(run.start), launched: launched) {
+                    let endsAt = run.start.addingTimeInterval(end)
+                    runs[path]?.endsAt = endsAt
+                    if let layer = run.layer {
+                        let hide = CABasicAnimation(keyPath: "opacity")
+                        hide.fromValue = 1
+                        hide.toValue = 0
+                        hide.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + max(0, endsAt.timeIntervalSinceNow)
+                        hide.duration = 0.001
+                        hide.fillMode = .both
+                        hide.isRemovedOnCompletion = false
+                        layer.add(hide, forKey: "hide")
+                    }
+                }
+            }
+            if let end = runs[path]?.endsAt, now >= end { finished.append(path) }
         }
         for path in finished {
             runs[path]?.panel.orderOut(nil)

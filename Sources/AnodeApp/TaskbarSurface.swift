@@ -22,6 +22,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
     private let menuSession = TaskbarMenuSession()
     private var watcher: DockAXWatcher?
     private var items: [TaskbarItem] = []
+    private var launchWatch: NSKeyValueObservation?
     private var minimizedIcons: [String: NSImage] = [:]
     /// Looks again every moment while the bar is not showing (the Dock is restarting, a full-screen app is up, the screens
     /// are changing) and brings it back the moment it can be placed. Not running while the bar is showing.
@@ -91,6 +92,21 @@ final class TaskbarLiveSurface: TaskbarSurface {
                 self?.burst()
             })
         }
+        // An app that starts any other way (Spotlight, Finder, `open`) bounces too, as it does in the Dock: from the moment its
+        // process is listed, not when it has finished starting (the Dock's bounce is how the person sees a slow app is coming).
+        launchWatch = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { [weak self] _, change in
+            let before = Set((change.oldValue ?? []).map(\.processIdentifier))
+            for app in change.newValue ?? [] where !before.contains(app.processIdentifier) {
+                guard app.activationPolicy == .regular, let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier else { continue }
+                DispatchQueue.main.async {
+                    // The Dock lists the new tile at once; look for it now and over the next seconds, not only when the app has
+                    // finished starting (which is when the launch notification comes).
+                    self?.refresh()
+                    self?.burst()
+                    self?.bounceLaunched(bundleID: id, tries: 30)
+                }
+            }
+        }
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
             tokens.append(ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.lock() })
         }
@@ -109,6 +125,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
         burstTimers.forEach { $0.invalidate() }; burstTimers = []
         keeper.stop()
         bounce.stopAll()
+        launchWatch?.invalidate(); launchWatch = nil
         watcher?.stop(); watcher = nil
         for t in tokens { NSWorkspace.shared.notificationCenter.removeObserver(t); NotificationCenter.default.removeObserver(t) }
         tokens = []
@@ -163,6 +180,22 @@ final class TaskbarLiveSurface: TaskbarSurface {
         let launching = item.kind == .app && !item.isRunning
         DockAX.press(item)
         guard launching, let frame = panel.iconFrameOnScreen(of: item), let image = panel.iconImage(of: item) else { return }
+        bounce.start(item: item, frame: frame, image: image)
+    }
+
+    /// The bounce for an app that started without a click on its tile. Only while its tile is on screen; a click's own bounce, still
+    /// running, is not doubled (the bounce keys by path).
+    /// A new app's tile comes in a moment after its process; look every 0.1 s for up to `tries` times.
+    private func bounceLaunched(bundleID: String, tries: Int) {
+        guard isStarted, tries > 0 else { return }
+        guard let item = items.first(where: { $0.kind == .app && $0.bundleID == bundleID }),
+              let frame = panel.iconFrameOnScreen(of: item), let image = panel.iconImage(of: item),
+              NSScreen.screens.contains(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }),
+              // A tile still growing in (the glide) is not at its size yet; the hop starts once it is.
+              frame.width >= (panel.tileSize ?? 0) * 0.85 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.bounceLaunched(bundleID: bundleID, tries: tries - 1) }
+            return
+        }
         bounce.start(item: item, frame: frame, image: image)
     }
 

@@ -103,3 +103,15 @@ Method: a borderless window at the floating level covering the bottom 240 pt in 
 ## Opening and quitting an app
 
 A new tile is in the list about 0.09 s after the app starts, and the other tiles settle into their new places over about **0.34 s**, fastest in the middle (ease in and out). Measured 2026-12-24 by sampling the Finder and Trash tiles' x every 3 ms while a probe app opened. The replica glides its tiles the same way (`DockReplicaGlide`); a new tile's icon grows in on its place.
+
+## Launch bounce (measured 2026-12-26 with a magenta probe app whose launch blocks for 4 s)
+
+- The icon hops **20 pt** (a 72 pt tile frame holding 58 pt of art: 0.28 of the frame) every **0.70 s**: a pure parabola, up 0.35 s and down 0.35 s, landing straight into the next hop with no rest.
+- It hops until the app has finished starting, then completes the hop it is in. An app that is up before the first hop ends (Notes, pinned) still gets exactly one hop (0.68 s).
+- It bounces for any launch (a click, Spotlight, `open`), not only a click on the tile. The new tile grows in as the first hop begins.
+- The replica (`TaskbarBounce`) matches: 20 pt, 0.70 s, no rest, one-hop minimum, and the launch watcher in `TaskbarSurface` starts it from the process's first listing, once the new tile has finished growing in. Checked by recording the bounce panel's own window: peak 40 px (20 pt) and a 0.70-0.71 s period.
+- Not done: a shelf that is hidden when the app starts (the real Dock comes up to bounce the icon; the replica does not bounce unseen), and the bounce for an app asking for attention (the Dock list exposes no such state).
+
+## Minimized windows
+
+The real tile is the window's own picture (a landscape thumbnail with its title bar and traffic lights) with the app's icon as a small badge at its bottom right, 74 pt wide in a 77 pt slot. The replica draws the app's icon, dimmed, instead (the picture of a minimized window needs Screen Recording, which Anode does not ask for).

@@ -183,22 +183,22 @@ final class TaskbarCornerTests: XCTestCase {
 }
 
 final class TaskbarBounceTests: XCTestCase {
-    func testItNeverStopsBeforeTwoHopsEvenIfTheAppIsUpAtOnce() {
-        XCTAssertFalse(TaskbarBounce.isDone(elapsed: 0.3, launched: true))
-        XCTAssertFalse(TaskbarBounce.isDone(elapsed: 1.0, launched: true))
+    func testAFastAppStillGetsItsOneHop() {
+        XCTAssertEqual(TaskbarBounce.endTime(elapsed: 0.1, launched: true) ?? 0, 0.7, accuracy: 0.0001)
+        XCTAssertEqual(TaskbarBounce.endTime(elapsed: 0.7, launched: true) ?? 0, 0.7, accuracy: 0.0001, "the hop is just ending")
     }
 
     func testItKeepsGoingWhileTheAppIsStillStarting() {
-        XCTAssertFalse(TaskbarBounce.isDone(elapsed: 1.4, launched: false))
-        XCTAssertFalse(TaskbarBounce.isDone(elapsed: 8, launched: false))
+        XCTAssertNil(TaskbarBounce.endTime(elapsed: 0.3, launched: false))
+        XCTAssertNil(TaskbarBounce.endTime(elapsed: 8, launched: false))
     }
 
-    func testOnceTheAppIsUpItStopsAtTheEndOfAHop() {
-        XCTAssertTrue(TaskbarBounce.isDone(elapsed: 1.4, launched: true), "2 hops exactly: the end of a hop")
-        XCTAssertFalse(TaskbarBounce.isDone(elapsed: 1.75, launched: true), "mid-hop: it finishes the hop first")
+    func testOnceTheAppIsUpItFinishesTheHopItIsIn() {
+        XCTAssertEqual(TaskbarBounce.endTime(elapsed: 1.75, launched: true) ?? 0, 2.1, accuracy: 0.0001, "mid third hop: it ends with that hop")
+        XCTAssertEqual(TaskbarBounce.endTime(elapsed: 1.4, launched: true) ?? 0, 1.4, accuracy: 0.0001, "2 hops exactly: the end of a hop")
     }
 
     func testItGivesUpOnAnAppThatNeverStarts() {
-        XCTAssertTrue(TaskbarBounce.isDone(elapsed: TaskbarBounce.timeout, launched: false))
+        XCTAssertEqual(TaskbarBounce.endTime(elapsed: TaskbarBounce.timeout, launched: false), TaskbarBounce.timeout)
     }
 }
