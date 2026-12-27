@@ -244,14 +244,21 @@ final class TaskbarLiveSurface: TaskbarSurface {
     /// A minimized window the hidden rule covers: any app that has a window of that title is hidden (a title two apps share cannot
     /// say whose it is, so it fails closed).
     private func isLockedHiddenWindow(title: String) -> Bool {
+        // A title a hidden app's minimized window has, read through Accessibility, is covered whatever the window list says.
+        if lockedHiddenTitles.contains(title) { return true }
         guard let owners = minimizedWindows[title]?.owners else { return false }
         return owners.contains { isLockedHidden(bundleID: $0) }
     }
+
+    /// The minimized-window titles of the hidden apps while the list is locked (none when it is unlocked or nothing is hidden).
+    private var lockedHiddenTitles: Set<String> = []
 
     /// Draw the zones from `items` and the current settings.
     private func render() {
         minimizedWindows = TaskbarSystem.minimizedWindows(for: items)
         if !minimizedWindows.isEmpty { WindowPreviews.shared.pruneClosed() }
+        lockedHiddenTitles = reveal.isUnlocked || !items.contains { $0.kind == .minimizedWindow }
+            ? [] : TaskbarSystem.minimizedTitles(ofApps: Set(settings.taskbarHiddenApps))
         let hidden = Set(settings.taskbarHiddenApps)
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         // A minimized window has no bundle id of its own (the Dock lists its title), so the hidden rule is applied to the app that

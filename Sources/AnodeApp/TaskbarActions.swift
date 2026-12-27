@@ -75,6 +75,29 @@ enum TaskbarSystem {
         return TaskbarTrash.isFull(directorySize: size.int64Value)
     }
 
+    /// The titles of the minimized windows of these apps, read through Accessibility (the bar already has it), so which windows are a
+    /// hidden app's does not depend on Screen Recording, which is what the window list's titles need.
+    static func minimizedTitles(ofApps bundleIDs: Set<String>) -> Set<String> {
+        guard !bundleIDs.isEmpty else { return [] }
+        var titles: Set<String> = []
+        for app in NSWorkspace.shared.runningApplications {
+            guard let id = app.bundleIdentifier, bundleIDs.contains(id) else { continue }
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(element, 0.3)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+                  let windows = value as? [AXUIElement] else { continue }
+            for window in windows {
+                var minimized: CFTypeRef?, title: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) == .success,
+                      (minimized as? Bool) == true else { continue }
+                AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title)
+                titles.insert((title as? String) ?? "")
+            }
+        }
+        return titles
+    }
+
     /// The app icon and the window number of each minimized window the Dock lists: those items have no URL, only the window's
     /// title, so the title is matched against the window list (one query for all). A window that is not on screen is preferred
     /// to a visible one of the same title ("Untitled" is in every document app).
