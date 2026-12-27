@@ -78,20 +78,20 @@ enum TaskbarSystem {
     /// The app icon and the window number of each minimized window the Dock lists: those items have no URL, only the window's
     /// title, so the title is matched against the window list (one query for all). A window that is not on screen is preferred
     /// to a visible one of the same title ("Untitled" is in every document app).
-    static func minimizedWindows(for items: [TaskbarItem]) -> [String: (icon: NSImage, id: CGWindowID)] {
+    static func minimizedWindows(for items: [TaskbarItem]) -> [String: (icon: NSImage, id: CGWindowID, bundleID: String?)] {
         let wanted = Set(items.filter { $0.kind == .minimizedWindow }.map(\.title))
         guard !wanted.isEmpty else { return [:] }
         let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var out: [String: (icon: NSImage, id: CGWindowID, offScreen: Bool)] = [:]
+        var out: [String: (icon: NSImage, id: CGWindowID, bundleID: String?, offScreen: Bool)] = [:]
         for entry in info {
             guard let title = entry[kCGWindowName as String] as? String, wanted.contains(title),
                   let pid = entry[kCGWindowOwnerPID as String] as? Int32,
                   let number = entry[kCGWindowNumber as String] as? Int,
-                  let icon = NSRunningApplication(processIdentifier: pid)?.icon else { continue }
+                  let app = NSRunningApplication(processIdentifier: pid), let icon = app.icon else { continue }
             let offScreen = (entry[kCGWindowIsOnscreen as String] as? Bool) != true
             if let have = out[title], have.offScreen || !offScreen { continue }
-            out[title] = (icon, CGWindowID(number), offScreen)
+            out[title] = (icon, CGWindowID(number), app.bundleIdentifier, offScreen)
         }
-        return out.mapValues { ($0.icon, $0.id) }
+        return out.mapValues { ($0.icon, $0.id, $0.bundleID) }
     }
 }

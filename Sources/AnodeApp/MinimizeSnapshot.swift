@@ -9,6 +9,8 @@ final class MinimizeSnapshot {
     /// The window's top-left corner where its three buttons are, in points.
     static let buttonCorner = CGSize(width: 90, height: 30)
 
+    /// Windows of apps the person hid (while the hidden list is locked) are never captured.
+    var skipsWindows: (pid_t) -> Bool = { _ in false }
     private var monitors: [Any] = []
 
     func start() {
@@ -43,7 +45,7 @@ final class MinimizeSnapshot {
         guard ScreenRecordingAccess.isGranted else { return }
         // Window-server coordinates: origin top-left, as the pointer in `CGEvent`.
         guard let point = CGEvent(source: nil)?.location else { return }
-        guard let window = Self.windows().first(where: { $0.bounds.contains(point) }), window.pid != getpid() else { return }
+        guard let window = Self.windows().first(where: { $0.bounds.contains(point) }), window.pid != getpid(), !skipsWindows(window.pid) else { return }
         let onButtons = point.x - window.bounds.minX <= Self.buttonCorner.width && point.y - window.bounds.minY <= Self.buttonCorner.height
         let now = Date()
         if !onButtons, let last = lastTaken[window.id], now.timeIntervalSince(last) < Self.refreshEvery { return }
