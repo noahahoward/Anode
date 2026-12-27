@@ -30,8 +30,10 @@ The owner's Dock: tilesize 88, largesize 87, magnification off, bottom, auto-hid
 
 ## Hover label
 
-Dark capsule, white text about 13 pt (SF), height 26 pt, width = text + about 24; a lighter 1 px edge; a small downward arrow 21 pt wide at its base, 7 pt tall,
-centred on the tile, its tip 2 pt above the shelf's top edge (tile 64: capsule 1045-1071, arrow to 1078, shelf top 1080).
+Dark capsule, white text 14 pt light (SF), height 26 pt, a lighter 1 px edge; a small downward arrow 21 pt wide at its base, 7 pt tall, centred on the tile, its tip 2 pt above the shelf's top edge (tile 64: capsule 1045-1071, arrow to 1078, shelf top 1080).
+Width (measured 2026-12-26 against the real Dock, five names): the text's ink plus 27.5 pt, so the layout width of the text plus 25.5 (12.75 each side); 66, 46, 132, 148 and 61 pt for "Finder", "Siri", "iPhone Mirroring", "Visual Studio Code" and "Trash".
+Timing: it appears in the same frame as the pointer reaches the tile (no fade in), and moving to the next tile swaps it at once. When the pointer leaves it fades out in a straight line over 0.225 s, starting 0.05 s after the pointer moves away. The replica's own fade does the same (the system's default 0.18 s ease-out was replaced).
+The real fill reads (57,60,61) at the top to (65,66,66) at the bottom over a dark backdrop, with a rim of 123 at the top edge and 102 at the bottom; the replica's glass reads flatter and darker (not matched).
 
 ## Magnification (largesize 128, tile 64, item pitch 68)
 

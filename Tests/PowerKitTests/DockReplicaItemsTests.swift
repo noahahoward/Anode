@@ -39,7 +39,7 @@ final class DockReplicaItemsTests: XCTestCase {
         let screen = CGRect(x: 0, y: 0, width: 1800, height: 1169)
         let l = DockReplicaItems.label(textWidth: 60, tile: CGRect(x: 800, y: 15, width: 64, height: 64), shelfTop: 89, screen: screen)
         XCTAssertEqual(l.arrowTip, CGPoint(x: 832, y: 91))
-        XCTAssertEqual(l.capsule, CGRect(x: 832 - 44, y: 98, width: 88, height: 26))
+        XCTAssertEqual(l.capsule, CGRect(x: 832 - 42.75, y: 98, width: 85.5, height: 26), "the text plus 25.5 (measured against the real Dock)")
     }
 
     func testTheLabelStaysOnScreenAtTheEndsButItsArrowKeepsPointing() {

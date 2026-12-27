@@ -20,7 +20,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     /// Whether the label must stay down for this tile: set by the surface (a window preview is open for its app).
     var labelHeldBack: (TaskbarItem) -> Bool = { _ in false }
     /// Take the label away now (a preview just opened under it).
-    func hideLabel() { label.hide() }
+    func hideLabel() { label.hide(fade: false) }
     private var ordered: [TaskbarItem] = []
     private var preferences = DockPreferences()
     /// The shelf laid out with nothing magnified, and what is on screen now (the same, or the magnified row) with everything it covers.
@@ -69,7 +69,7 @@ final class DockReplicaPanel: TaskbarDisplay {
         view.onLabel = { [weak self] item, rect in
             guard let self else { return }
             // A window preview is up for this tile: it names the app's windows itself, and the label would sit on top of it.
-            if let item, self.labelHeldBack(item) { return self.label.hide() }
+            if let item, self.labelHeldBack(item) { return self.label.hide(fade: false) }
             if let item, let shelf = self.shown?.shelf, let screen = self.screen {
                 // Above the shelf, or above the tile when magnification has raised it past the shelf (the label floats as high
                 // over a tile as over an unmagnified one: 12 pt).
@@ -189,7 +189,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     /// The Dock goes to the display whose Dock edge the pointer reached.
     private func hop(to target: NSScreen) {
         guard target.frame != screen?.frame else { return }
-        label.hide()
+        label.hide(fade: false)
         screen = target
         place()
     }
@@ -273,7 +273,7 @@ final class DockReplicaPanel: TaskbarDisplay {
         reveal?.stop()
         reveal = nil
         panel?.orderOut(nil)
-        label.hide()
+        label.hide(fade: false)
         screen = nil
     }
 
@@ -283,7 +283,7 @@ final class DockReplicaPanel: TaskbarDisplay {
         optionTimer?.invalidate(); optionTimer = nil
         reveal?.stop()
         reveal = nil
-        label.hide()
+        label.hide(fade: false)
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
@@ -543,6 +543,15 @@ final class DockLabelPanel {
         }
         let panel = panel ?? makePanel()
         self.panel = panel
+        // A label still fading out is the one that is now wanted again (or its next tile's): it is whole again at once.
+        if fadeToken != 0 || panel.alphaValue != 1 {
+            fadeToken += 1
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0
+                panel.animator().alphaValue = 1
+            })
+            panel.alphaValue = 1
+        }
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         view.frame = NSRect(origin: .zero, size: frame.size)
         view.needsLayout = true
@@ -551,7 +560,39 @@ final class DockLabelPanel {
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
-    func hide() { panel?.orderOut(nil) }
+    /// The real Dock's label goes the way it came: at once when the pointer moves to another tile (the next label replaces it), and
+    /// when the pointer leaves, after 0.05 s, fading out in a straight line over 0.225 s (measured 2026-12-26: the label fill read
+    /// 38 down to 13 in about 14 frames, from 0.058 s after the pointer began to move away).
+    static let fadeDelay: TimeInterval = 0.05
+    static let fadeDuration: TimeInterval = 0.225
+    private var fadeToken = 0
+
+    func hide(fade: Bool = true) {
+        fadeToken += 1
+        guard let panel, panel.isVisible else { return }
+        guard fade else { return stopFade(panel) }
+        let token = fadeToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fadeDelay) { [weak self] in
+            guard let self, token == self.fadeToken, panel.isVisible else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = Self.fadeDuration
+                context.timingFunction = CAMediaTimingFunction(name: .linear)
+                panel.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self, token == self.fadeToken else { return }
+                self.stopFade(panel)
+            })
+        }
+    }
+
+    private func stopFade(_ panel: NSPanel) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0
+            panel.animator().alphaValue = 1
+        })
+        panel.alphaValue = 1
+        panel.orderOut(nil)
+    }
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -565,6 +606,8 @@ final class DockLabelPanel {
         panel.hidesOnDeactivate = false
         panel.canHide = false
         panel.isReleasedWhenClosed = false
+        // The fade is this panel's own, not the system's.
+        panel.animationBehavior = .none
         panel.contentView = view
         return panel
     }

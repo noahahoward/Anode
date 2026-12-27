@@ -35,7 +35,8 @@ public enum DockReplicaItems {
     /// With a second line under the name (an app running in the background after it was quit: "Running in Background", measured on
     /// the real Dock at 35 pt).
     public static let labelHeightWithSubtitle: CGFloat = 35
-    public static let labelPadding: CGFloat = 14
+    /// Measured 2026-12-26: the capsule is its text's ink plus 27.5 pt (the text's layout width is about 2 pt more than its ink).
+    public static let labelPadding: CGFloat = 12.75
     public static let arrowWidth: CGFloat = 21
     public static let arrowHeight: CGFloat = 7
     /// The arrow's tip sits this far above the shelf.
