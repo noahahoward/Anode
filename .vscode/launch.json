@@ -79,6 +79,26 @@
             "target": "probeapp",
             "configuration": "release",
             "preLaunchTask": "swift: Build Release probeapp"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Anode}",
+            "name": "Debug AnodeCLI",
+            "target": "AnodeCLI",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug AnodeCLI"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Anode}",
+            "name": "Release AnodeCLI",
+            "target": "AnodeCLI",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release AnodeCLI"
         }
     ]
 }
