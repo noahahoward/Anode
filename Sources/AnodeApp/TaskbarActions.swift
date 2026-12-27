@@ -98,8 +98,14 @@ enum TaskbarSystem {
                     continue
                 }
                 guard (minimized as? Bool) == true else { continue }
-                AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title)
-                titles.insert((title as? String) ?? "")
+                let read = AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title)
+                if read == .success, let text = title as? String {
+                    titles.insert(text)
+                } else if read == .noValue || read == .attributeUnsupported {
+                    titles.insert("")   // a window with no title is listed by the Dock with an empty one
+                } else {
+                    complete = false
+                }
             }
         }
         return (titles, complete)
