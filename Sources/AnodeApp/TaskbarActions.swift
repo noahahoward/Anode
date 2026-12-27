@@ -78,20 +78,23 @@ enum TaskbarSystem {
     /// The app icon and the window number of each minimized window the Dock lists: those items have no URL, only the window's
     /// title, so the title is matched against the window list (one query for all). A window that is not on screen is preferred
     /// to a visible one of the same title ("Untitled" is in every document app).
-    static func minimizedWindows(for items: [TaskbarItem]) -> [String: (icon: NSImage, id: CGWindowID, bundleID: String?)] {
+    static func minimizedWindows(for items: [TaskbarItem]) -> [String: (icon: NSImage, id: CGWindowID, bundleID: String?, owners: Set<String>)] {
         let wanted = Set(items.filter { $0.kind == .minimizedWindow }.map(\.title))
         guard !wanted.isEmpty else { return [:] }
         let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         var out: [String: (icon: NSImage, id: CGWindowID, bundleID: String?, offScreen: Bool)] = [:]
+        // Every app that has a window of that title, on screen or not: a title two apps share cannot tell whose tile it is.
+        var owners: [String: Set<String>] = [:]
         for entry in info {
             guard let title = entry[kCGWindowName as String] as? String, wanted.contains(title),
                   let pid = entry[kCGWindowOwnerPID as String] as? Int32,
                   let number = entry[kCGWindowNumber as String] as? Int,
                   let app = NSRunningApplication(processIdentifier: pid), let icon = app.icon else { continue }
+            if let id = app.bundleIdentifier { owners[title, default: []].insert(id) }
             let offScreen = (entry[kCGWindowIsOnscreen as String] as? Bool) != true
             if let have = out[title], have.offScreen || !offScreen { continue }
             out[title] = (icon, CGWindowID(number), app.bundleIdentifier, offScreen)
         }
-        return out.mapValues { ($0.icon, $0.id, $0.bundleID) }
+        return out.reduce(into: [:]) { $0[$1.key] = ($1.value.icon, $1.value.id, $1.value.bundleID, owners[$1.key] ?? []) }
     }
 }

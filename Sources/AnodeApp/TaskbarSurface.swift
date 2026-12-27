@@ -24,7 +24,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
     private var items: [TaskbarItem] = []
     private var launchWatch: NSKeyValueObservation?
     private let minimizeSnapshot = MinimizeSnapshot()
-    private var minimizedWindows: [String: (icon: NSImage, id: CGWindowID, bundleID: String?)] = [:]
+    private var minimizedWindows: [String: (icon: NSImage, id: CGWindowID, bundleID: String?, owners: Set<String>)] = [:]
     /// Looks again every moment while the bar is not showing (the Dock is restarting, a full-screen app is up, the screens
     /// are changing) and brings it back the moment it can be placed. Not running while the bar is showing.
     private var returnTimer: Timer?
@@ -93,8 +93,10 @@ final class TaskbarLiveSurface: TaskbarSurface {
                 self?.burst()
             })
         }
+        // No picture is taken of a hidden app's window while the list is locked, in front or not.
         minimizeSnapshot.skipsWindows = { [weak self] pid in
-            self?.isLockedHidden(bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) ?? false
+            guard let self, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
+            return !self.reveal.isUnlocked && self.settings.taskbarHiddenApps.contains(id)
         }
         minimizeSnapshot.start()
         // An app that starts any other way (Spotlight, Finder, `open`) bounces too, as it does in the Dock: from the moment its
@@ -239,6 +241,13 @@ final class TaskbarLiveSurface: TaskbarSurface {
         return bundleID != NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     }
 
+    /// A minimized window the hidden rule covers: any app that has a window of that title is hidden (a title two apps share cannot
+    /// say whose it is, so it fails closed).
+    private func isLockedHiddenWindow(title: String) -> Bool {
+        guard let owners = minimizedWindows[title]?.owners else { return false }
+        return owners.contains { isLockedHidden(bundleID: $0) }
+    }
+
     /// Draw the zones from `items` and the current settings.
     private func render() {
         minimizedWindows = TaskbarSystem.minimizedWindows(for: items)
@@ -247,7 +256,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         // A minimized window has no bundle id of its own (the Dock lists its title), so the hidden rule is applied to the app that
         // owns it: while the hidden list is locked its minimized windows are left out too, with their pictures.
-        let items = items.filter { !($0.kind == .minimizedWindow && isLockedHidden(bundleID: minimizedWindows[$0.title]?.bundleID)) }
+        let items = items.filter { !($0.kind == .minimizedWindow && isLockedHiddenWindow(title: $0.title)) }
         let zones = TaskbarZoneBuilder.zones(items: items, hiddenIDs: hidden, frontmostID: front, revealed: reveal.isUnlocked)
         panel.configure(preferences: preferences())
         let ordered = DockReplicaItems.ordered(items: items, hiddenIDs: hidden, frontmostID: front, revealed: reveal.isUnlocked)
@@ -293,7 +302,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
         view.iconProvider = { [weak self] item in self?.minimizedWindows[item.title]?.icon }
         // The window's last picture, when Screen Recording lets Anode take pictures: the Dock replica draws it as the real Dock does.
         (view as? DockReplicaPanel)?.pictureProvider = { [weak self] item in
-            guard let self, let window = self.minimizedWindows[item.title], !self.isLockedHidden(bundleID: window.bundleID) else { return nil }
+            guard let self, let window = self.minimizedWindows[item.title], !self.isLockedHiddenWindow(title: item.title) else { return nil }
             return WindowPreviews.shared.image(for: window.id)
         }
         view.onActivate = { [weak self] item in self?.activate(item) }
