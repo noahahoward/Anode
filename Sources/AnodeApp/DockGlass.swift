@@ -11,7 +11,7 @@ import AppKit
 @available(macOS 26, *)
 final class DockGlassView: NSGlassEffectView, DockGlassRimHost {
     /// Which of the Dock's two glass surfaces this is: the shelf, or the hover label's capsule (lighter at the dark end: the
-    /// real label reads 41 over black and 194 over white, the shelf 13 and 190).
+    /// real label's flat middle reads 41, 68, 105, 145, 173 and 191 over backdrops of 0, 30, 81, 146, 202 and 255; the shelf 13 and 190).
     enum Look {
         case shelf, label
         var inputs: [(String, Double)] {
@@ -21,8 +21,8 @@ final class DockGlassView: NSGlassEffectView, DockGlassRimHost {
                         ("inputFaceColorMatrixMaxLuma", 0.765), ("inputFaceColorMatrixMaxLumaSDR", 0.765),
                         ("inputFaceColorMatrixSaturation", 1.2)]
             case .label:
-                return [("inputBlurRadius", 0), ("inputFaceColorMatrixBlack", 0.15), ("inputFaceColorMatrixWhite", 0.9),
-                        ("inputFaceColorMatrixMaxLuma", 0.78), ("inputFaceColorMatrixMaxLumaSDR", 0.78),
+                return [("inputBlurRadius", 0), ("inputFaceColorMatrixBlack", 0.125), ("inputFaceColorMatrixWhite", 1.04),
+                        ("inputFaceColorMatrixMaxLuma", 0.675), ("inputFaceColorMatrixMaxLumaSDR", 0.675),
                         ("inputFaceColorMatrixSaturation", 1.2)]
             }
         }
