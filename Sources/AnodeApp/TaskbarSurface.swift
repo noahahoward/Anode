@@ -246,19 +246,26 @@ final class TaskbarLiveSurface: TaskbarSurface {
     private func isLockedHiddenWindow(title: String) -> Bool {
         // A title a hidden app's minimized window has, read through Accessibility, is covered whatever the window list says.
         if lockedHiddenTitles.contains(title) { return true }
-        guard let owners = minimizedWindows[title]?.owners else { return false }
+        guard let owners = minimizedWindows[title]?.owners, !owners.isEmpty else { return hiddenReadIncomplete }
         return owners.contains { isLockedHidden(bundleID: $0) }
     }
 
     /// The minimized-window titles of the hidden apps while the list is locked (none when it is unlocked or nothing is hidden).
     private var lockedHiddenTitles: Set<String> = []
+    private var hiddenReadIncomplete = false
 
     /// Draw the zones from `items` and the current settings.
     private func render() {
         minimizedWindows = TaskbarSystem.minimizedWindows(for: items)
         if !minimizedWindows.isEmpty { WindowPreviews.shared.pruneClosed() }
-        lockedHiddenTitles = reveal.isUnlocked || !items.contains { $0.kind == .minimizedWindow }
-            ? [] : TaskbarSystem.minimizedTitles(ofApps: Set(settings.taskbarHiddenApps))
+        if reveal.isUnlocked || !items.contains(where: { $0.kind == .minimizedWindow }) {
+            lockedHiddenTitles = []; hiddenReadIncomplete = false
+        } else {
+            let read = TaskbarSystem.minimizedTitles(ofApps: Set(settings.taskbarHiddenApps))
+            // A hidden app that did not answer: what was known stays, and a tile not positively a visible app's is left out.
+            lockedHiddenTitles = read.complete ? read.titles : lockedHiddenTitles.union(read.titles)
+            hiddenReadIncomplete = !read.complete
+        }
         let hidden = Set(settings.taskbarHiddenApps)
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         // A minimized window has no bundle id of its own (the Dock lists its title), so the hidden rule is applied to the app that

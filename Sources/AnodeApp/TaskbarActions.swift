@@ -77,25 +77,32 @@ enum TaskbarSystem {
 
     /// The titles of the minimized windows of these apps, read through Accessibility (the bar already has it), so which windows are a
     /// hidden app's does not depend on Screen Recording, which is what the window list's titles need.
-    static func minimizedTitles(ofApps bundleIDs: Set<String>) -> Set<String> {
-        guard !bundleIDs.isEmpty else { return [] }
+    /// `complete` is false when any of those apps did not answer, so what is missing is not known to be absent.
+    static func minimizedTitles(ofApps bundleIDs: Set<String>) -> (titles: Set<String>, complete: Bool) {
+        guard !bundleIDs.isEmpty else { return ([], true) }
         var titles: Set<String> = []
+        var complete = true
         for app in NSWorkspace.shared.runningApplications {
             guard let id = app.bundleIdentifier, bundleIDs.contains(id) else { continue }
             let element = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(element, 0.3)
             var value: CFTypeRef?
             guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
-                  let windows = value as? [AXUIElement] else { continue }
+                  let windows = value as? [AXUIElement] else { complete = false; continue }
             for window in windows {
                 var minimized: CFTypeRef?, title: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) == .success,
-                      (minimized as? Bool) == true else { continue }
+                let result = AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized)
+                guard result == .success else {
+                    // A window with no such attribute (a palette) is not minimized; any other failure is not known to be absent.
+                    if result != .attributeUnsupported && result != .noValue { complete = false }
+                    continue
+                }
+                guard (minimized as? Bool) == true else { continue }
                 AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title)
                 titles.insert((title as? String) ?? "")
             }
         }
-        return titles
+        return (titles, complete)
     }
 
     /// The app icon and the window number of each minimized window the Dock lists: those items have no URL, only the window's
