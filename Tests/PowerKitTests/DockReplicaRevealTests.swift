@@ -27,8 +27,8 @@ final class DockReplicaRevealTests: XCTestCase {
         plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1))
         plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.4))
         XCTAssertFalse(plan.isShown)
-        XCTAssertEqual(plan.nextCheck()?.timeIntervalSince(at(1)) ?? 0, 0.6, accuracy: 1e-6)  // a Date near 1e9 s holds about 1e-7 s
-        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.61))
+        XCTAssertEqual(plan.nextCheck()?.timeIntervalSince(at(1)) ?? 0, 0.5 + DockReplicaRevealPlan.baseLatency, accuracy: 1e-6)  // a Date near 1e9 s holds about 1e-7 s
+        plan.update(pointerAtEdge: true, pointerOnShelf: false, held: false, now: at(1.5 + DockReplicaRevealPlan.baseLatency + 0.01))
         XCTAssertTrue(plan.isShown)
     }
 
