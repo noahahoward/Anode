@@ -1,3 +1,3 @@
 <!-- Two plain sentences saying what THIS update is. The update screen shows them; update.sh prints them.
      Rewrite them on every push. Say what changed for the person using the app, not how it was done. -->
-The fans no longer go to full speed on the way up while holding a temperature: they reach 100% only at your full-speed temperature. Anode also ignores a quit sent by macOS's App Intents service, which had been closing it unasked, and the Claude Code program is now listed as claude.
+Anode has a new beta Taskbar, with a Dock replica that looks and acts like the macOS Dock. Charge Control now follows simpler rules with a 50% floor and a status line in the Battery menu, and a new Charger History window records what the charger gave.

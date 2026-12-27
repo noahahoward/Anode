@@ -7,6 +7,14 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.39.0 — 2026-12-27
+- New beta feature, Taskbar: a bar along the bottom of the main screen drawn from your Dock's apps, with the real Dock hidden while it is on (turned off, your Dock settings come back as they were). It steps aside for a full-screen window, keeps windows above it, and can be switched in Beta Features.
+- Taskbar's Dock replica style looks and acts like the macOS Dock: the same glass, size, magnification, hover names, launch and minimize bounces, red badges, running dots, right-click menus, window previews, side and bottom Docks, the divider, dragging an app out to remove it, and the shelf sliding in and out at your display's full speed. A minimized window shows as its own small picture with the app's icon at the corner.
+- Apps you hid and locked stay out of the Taskbar, including their minimized windows, and their windows are never captured.
+- Charge Control now follows simple rules: Ready By holds the battery only after a plug-in it saw, starts about an hour before the time plus the climb, and measures a newly plugged charger for 90 seconds. Nothing is held or charged to below 50%, so a stored limit below 50 now reads as 50. Hold Level During Sleep is removed, and the Battery menu has a status line saying what Anode is doing and until when.
+- A new Charger History window (View menu) keeps the charger's watts, its rating, the battery's flow and the lid with each history row, and the battery's temperature is kept too, with a heat crossing or macOS's own not-charging reason written to the charge log.
+- The run log says who asked for a reopen and what brought a window forward over another app.
+
 ## 1.38.0 — 2026-12-16
 - Holding a temperature: the fans no longer go to full speed on the way up. Below your full-speed temperature the speed is held to a line that starts at 50% at your target and reaches 100% only at the full-speed temperature, so a load too big for the fans to hold the target winds the speed up as the chip warms, not straight to 100%. The 95 °C ceiling and macOS's own thermal pressure still take the fans to full speed at once.
 - Anode no longer quits when macOS's App Intents service (`linkd`) asks it to. On the macOS 27 beta that service opens Anode when Apple Intelligence looks at apps and asks it to quit once it has sat idle, which closed Anode twice in two days with nobody asking. Quits from you, from a script or from macOS shutting down are obeyed as before, and the ignored one is written to the run log.
