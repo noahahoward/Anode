@@ -112,6 +112,10 @@ A new tile is in the list about 0.09 s after the app starts, and the other tiles
 - The replica (`TaskbarBounce`) matches: 20 pt, 0.70 s, no rest, one-hop minimum, and the launch watcher in `TaskbarSurface` starts it from the process's first listing, once the new tile has finished growing in. Checked by recording the bounce panel's own window: peak 40 px (20 pt) and a 0.70-0.71 s period.
 - Not done: a shelf that is hidden when the app starts (the real Dock comes up to bounce the icon; the replica does not bounce unseen), and the bounce for an app asking for attention (the Dock list exposes no such state).
 
-## Minimized windows
+## Minimized windows (measured 2026-12-26)
 
-The real tile is the window's own picture (a landscape thumbnail with its title bar and traffic lights) with the app's icon as a small badge at its bottom right, 74 pt wide in a 77 pt slot. The replica draws the app's icon, dimmed, instead (the picture of a minimized window needs Screen Recording, which Anode does not ask for).
+The real tile is the window's own picture (its shape, with its title bar and traffic lights) in a rounded rectangle, with the app's icon over its bottom-right corner. On a 73 pt tile (slot 77) with a 586 x 488 window: picture 68.8 x 57.3 pt (0.94 of the tile along its longest side, centred, corner about 4 pt), badge 22 pt, its right edge 1.5 pt inside the picture's and 3.4 pt below the picture's bottom. A window that has no picture yet (the Dock was restarted) shows the app's icon, dimmed to about 0.87, as the replica does with no picture.
+
+The Dock restarts drop its minimized tiles (a window minimized before a restart has none until it is minimized again), and a minimized tile can be a fraction of a second late. Measure with the Dock shown by turning auto-hide off through System Events (no restart), not by changing the delay.
+
+The replica (`DockMinimizedThumbnail`, `MinimizeSnapshot`) draws the same from `WindowPreviews`' last picture of the window. A minimized window cannot be captured, so the picture is taken as the window is being minimized: when the pointer goes down on a window's top-left corner, and on any click in a window at most every 5 s (Command-M is a key event, which would need Input Monitoring). Without Screen Recording there is no picture and the tile is the app's icon.

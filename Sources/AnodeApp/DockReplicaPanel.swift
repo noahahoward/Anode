@@ -118,6 +118,8 @@ final class DockReplicaPanel: TaskbarDisplay {
     var onReorder: (TaskbarItem, TaskbarItem?) -> Void { get { view.onReorder } set { view.onReorder = newValue } }
     var onHideDrop: (TaskbarItem) -> Void { get { view.onHideDrop } set { view.onHideDrop = newValue } }
     var iconProvider: (TaskbarItem) -> NSImage? { get { view.iconProvider } set { view.iconProvider = newValue } }
+    /// A minimized window's own picture, when there is one.
+    var pictureProvider: (TaskbarItem) -> CGImage? { get { view.pictureProvider } set { view.pictureProvider = newValue } }
     var hiddenIconPaths: Set<String> { get { view.hiddenIconPaths } set { view.hiddenIconPaths = newValue } }
     var isUnlocked: Bool {
         get { view.isUnlocked }

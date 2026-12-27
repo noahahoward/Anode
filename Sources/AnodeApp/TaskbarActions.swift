@@ -75,19 +75,23 @@ enum TaskbarSystem {
         return TaskbarTrash.isFull(directorySize: size.int64Value)
     }
 
-    /// The icon of the app that owns each minimized window the Dock lists: those items have no URL, only the window's title,
-    /// so the title is matched against the window list (one query for all).
-    static func minimizedIcons(for items: [TaskbarItem]) -> [String: NSImage] {
+    /// The app icon and the window number of each minimized window the Dock lists: those items have no URL, only the window's
+    /// title, so the title is matched against the window list (one query for all). A window that is not on screen is preferred
+    /// to a visible one of the same title ("Untitled" is in every document app).
+    static func minimizedWindows(for items: [TaskbarItem]) -> [String: (icon: NSImage, id: CGWindowID)] {
         let wanted = Set(items.filter { $0.kind == .minimizedWindow }.map(\.title))
         guard !wanted.isEmpty else { return [:] }
         let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var out: [String: NSImage] = [:]
+        var out: [String: (icon: NSImage, id: CGWindowID, offScreen: Bool)] = [:]
         for entry in info {
-            guard let title = entry[kCGWindowName as String] as? String, wanted.contains(title), out[title] == nil,
+            guard let title = entry[kCGWindowName as String] as? String, wanted.contains(title),
                   let pid = entry[kCGWindowOwnerPID as String] as? Int32,
+                  let number = entry[kCGWindowNumber as String] as? Int,
                   let icon = NSRunningApplication(processIdentifier: pid)?.icon else { continue }
-            out[title] = icon
+            let offScreen = (entry[kCGWindowIsOnscreen as String] as? Bool) != true
+            if let have = out[title], have.offScreen || !offScreen { continue }
+            out[title] = (icon, CGWindowID(number), offScreen)
         }
-        return out
+        return out.mapValues { ($0.icon, $0.id) }
     }
 }

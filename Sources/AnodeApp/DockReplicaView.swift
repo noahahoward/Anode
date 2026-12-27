@@ -15,6 +15,7 @@ final class DockReplicaView: NSView, NSDraggingSource {
     var hiddenIconPaths: Set<String> = [] { didSet { if hiddenIconPaths != oldValue { needsDisplay = true } } }
     var openStackURL: URL? { didSet { if openStackURL != oldValue { needsDisplay = true } } }
     var iconProvider: (TaskbarItem) -> NSImage? = { _ in nil }
+    var pictureProvider: (TaskbarItem) -> CGImage? = { _ in nil }
 
     var onActivate: (TaskbarItem) -> Void = { _ in }
     var onSecondary: (TaskbarItem, NSPoint) -> Void = { _, _ in }
@@ -150,7 +151,9 @@ final class DockReplicaView: NSView, NSDraggingSource {
         case .handoff:
             drawSymbol("iphone", in: slot.rect, size: tile * 0.55)
         case .minimizedWindow:
-            if let image = iconProvider(item) {
+            if let picture = pictureProvider(item), let icon = iconProvider(item) {
+                drawMinimized(picture, icon: icon, in: rect)
+            } else if let image = iconProvider(item) {
                 image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.85 * fraction)
             } else {
                 drawSymbol("macwindow", in: slot.rect, size: tile * 0.5)
@@ -186,6 +189,18 @@ final class DockReplicaView: NSView, NSDraggingSource {
         // While the icon bounces the bounce panel draws it, badge and all, so the pill goes up and down with the icon.
         let bouncing = item.url.map { hiddenIconPaths.contains($0.path) } ?? false
         if let badge = item.badge, !bouncing { DockBadgeArt.draw(badge, near: rect) }
+    }
+
+    /// A minimized window: its picture in a rounded rectangle of the window's shape, the app's icon over its bottom-right corner.
+    private func drawMinimized(_ picture: CGImage, icon: NSImage, in rect: CGRect) {
+        let layout = DockMinimizedThumbnail.layout(in: rect, pictureSize: CGSize(width: picture.width, height: picture.height))
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        NSBezierPath(roundedRect: layout.picture, xRadius: layout.corner, yRadius: layout.corner).addClip()
+        context.interpolationQuality = .high
+        context.draw(picture, in: layout.picture)
+        context.restoreGState()
+        icon.draw(in: layout.badge, from: .zero, operation: .sourceOver, fraction: 1)
     }
 
     /// An icon; pressed, it darkens by about 40 % black over the artwork (measured on the real Dock), not by fading.

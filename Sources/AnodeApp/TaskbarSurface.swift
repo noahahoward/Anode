@@ -23,7 +23,8 @@ final class TaskbarLiveSurface: TaskbarSurface {
     private var watcher: DockAXWatcher?
     private var items: [TaskbarItem] = []
     private var launchWatch: NSKeyValueObservation?
-    private var minimizedIcons: [String: NSImage] = [:]
+    private let minimizeSnapshot = MinimizeSnapshot()
+    private var minimizedWindows: [String: (icon: NSImage, id: CGWindowID)] = [:]
     /// Looks again every moment while the bar is not showing (the Dock is restarting, a full-screen app is up, the screens
     /// are changing) and brings it back the moment it can be placed. Not running while the bar is showing.
     private var returnTimer: Timer?
@@ -92,6 +93,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
                 self?.burst()
             })
         }
+        minimizeSnapshot.start()
         // An app that starts any other way (Spotlight, Finder, `open`) bounces too, as it does in the Dock: from the moment its
         // process is listed, not when it has finished starting (the Dock's bounce is how the person sees a slow app is coming).
         launchWatch = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { [weak self] _, change in
@@ -126,6 +128,7 @@ final class TaskbarLiveSurface: TaskbarSurface {
         keeper.stop()
         bounce.stopAll()
         launchWatch?.invalidate(); launchWatch = nil
+        minimizeSnapshot.stop()
         watcher?.stop(); watcher = nil
         for t in tokens { NSWorkspace.shared.notificationCenter.removeObserver(t); NotificationCenter.default.removeObserver(t) }
         tokens = []
@@ -229,7 +232,8 @@ final class TaskbarLiveSurface: TaskbarSurface {
 
     /// Draw the zones from `items` and the current settings.
     private func render() {
-        minimizedIcons = TaskbarSystem.minimizedIcons(for: items)
+        minimizedWindows = TaskbarSystem.minimizedWindows(for: items)
+        if !minimizedWindows.isEmpty { WindowPreviews.shared.pruneClosed() }
         let hidden = Set(settings.taskbarHiddenApps)
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let zones = TaskbarZoneBuilder.zones(items: items, hiddenIDs: hidden, frontmostID: front, revealed: reveal.isUnlocked)
@@ -274,7 +278,11 @@ final class TaskbarLiveSurface: TaskbarSurface {
             return self?.previews()?.isShowingPreview(forPid: app.processIdentifier) == true
         }
         previews()?.onShown = { [weak self] in (self?.panel as? DockReplicaPanel)?.hideLabel() }
-        view.iconProvider = { [weak self] item in self?.minimizedIcons[item.title] }
+        view.iconProvider = { [weak self] item in self?.minimizedWindows[item.title]?.icon }
+        // The window's last picture, when Screen Recording lets Anode take pictures: the Dock replica draws it as the real Dock does.
+        (view as? DockReplicaPanel)?.pictureProvider = { [weak self] item in
+            self?.minimizedWindows[item.title].flatMap { WindowPreviews.shared.image(for: $0.id) }
+        }
         view.onActivate = { [weak self] item in self?.activate(item) }
         bounce.onChange = { [weak self] paths in self?.panel.hiddenIconPaths = paths }
         view.holdsShown = { [weak self] in
