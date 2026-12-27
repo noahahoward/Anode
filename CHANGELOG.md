@@ -7,6 +7,9 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.39.1 — 2026-12-27
+- Nothing changes in the app. The project's VS Code launch settings now include the AnodeCLI program, for whoever builds Anode.
+
 ## 1.39.0 — 2026-12-27
 - New beta feature, Taskbar: a bar along the bottom of the main screen drawn from your Dock's apps, with the real Dock hidden while it is on (turned off, your Dock settings come back as they were). It steps aside for a full-screen window, keeps windows above it, and can be switched in Beta Features.
 - Taskbar's Dock replica style looks and acts like the macOS Dock: the same glass, size, magnification, hover names, launch and minimize bounces, red badges, running dots, right-click menus, window previews, side and bottom Docks, the divider, dragging an app out to remove it, and the shelf sliding in and out at your display's full speed. A minimized window shows as its own small picture with the app's icon at the corner.
