@@ -621,6 +621,8 @@ private final class DockLabelView: NSView {
     fileprivate let font = NSFont.systemFont(ofSize: 14, weight: .light)
     fileprivate let subtitleFont = NSFont.systemFont(ofSize: 12, weight: .light)
     private var glass: NSView?
+    private let rim = DockGlassRim(alphas: DockGlassRim.labelAlphas, adds: true)
+    private let edge = DockLabelEdge()
     private let caption = DockLabelCaption()
 
     override init(frame: NSRect) {
@@ -630,6 +632,8 @@ private final class DockLabelView: NSView {
             let g = DockGlassView(look: .label)
             glass = g
             addSubview(g)
+            addSubview(rim)
+            addSubview(edge)
         }
         addSubview(caption)
     }
@@ -669,11 +673,60 @@ private final class DockLabelView: NSView {
         super.layout()
         caption.frame = bounds
         glass?.frame = bounds
+        let capsule = capsuleRect
+        rim.frame = capsule
+        rim.cornerRadius = capsule.height / 2
+        edge.frame = capsule
+        rim.endFadeRadius = capsule.height / 2
+        edge.setEndFade(radius: capsule.height / 2)
         if #available(macOS 26, *), let g = glass as? DockGlassView { g.setShape(outline()) }
     }
 
     /// Before macOS 26 there is no glass: a dark capsule.
     fileprivate var hasGlass: Bool { glass != nil }
+}
+
+/// The real label's dark outline, which is only at its two round ends (the top and the bottom edge carry the light rim instead):
+/// where it is, the face reads about 58 levels darker, whatever the backdrop (measured over black, gray and white). A 1 px ring
+/// at the capsule's edge that subtracts that much (plus-darker blend) and fades out toward the top and bottom.
+final class DockLabelEdge: NSView {
+    private static let darkness: CGFloat = 1 - 58.0 / 255
+    private let ring = CALayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        ring.cornerCurve = .continuous
+        ring.borderWidth = 0.5
+        ring.borderColor = NSColor(white: Self.darkness, alpha: 1).cgColor
+        ring.compositingFilter = "plusD"
+        layer?.addSublayer(ring)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// The ring is solid at the two ends and gone by `radius` in from them.
+    func setEndFade(radius: CGFloat) {
+        guard bounds.width > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let share = min(0.5, radius / bounds.width)
+        ring.frame = bounds
+        ring.cornerRadius = bounds.height / 2
+        let fade = (ring.mask as? CAGradientLayer) ?? CAGradientLayer()
+        fade.startPoint = CGPoint(x: 0, y: 0.5)
+        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        fade.frame = ring.bounds
+        fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor, NSColor.clear.cgColor,
+                       NSColor.black.cgColor, NSColor.black.cgColor]
+        fade.locations = [0, NSNumber(value: Double(share * 0.3)), NSNumber(value: Double(share)), NSNumber(value: Double(1 - share)),
+                          NSNumber(value: Double(1 - share * 0.3)), 1]
+        ring.mask = fade
+        CATransaction.commit()
+    }
 }
 
 /// The label's words, over the glass.

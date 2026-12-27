@@ -146,7 +146,13 @@ protocol DockGlassRimHost {}
 /// red, green, blue and orange (sum of channel differences over the first five rows, 1618 for the plain white overlay at 0.88 and
 /// 1055 for this one); a plain white layer added under it scored worse.
 final class DockGlassRim: NSView {
-    private static let alphas: [CGFloat] = [0.52, 0.33, 0.115, 0.09, 0.07, 0.06, 0.045, 0.04, 0.028, 0.02, 0.02, 0.012, 0.005, 0.005]
+    static let shelfAlphas: [CGFloat] = [0.52, 0.33, 0.115, 0.09, 0.07, 0.06, 0.045, 0.04, 0.028, 0.02, 0.02, 0.012, 0.005, 0.005]
+    /// The hover label's rim: it adds light (a plus-lighter blend) instead of laying a luminosity over the hue, as the label's face
+    /// is lighter than that light's gray. Levels measured over the face, over black, gray and white: +12 at the outer pixel
+    /// (half covered), +35 at the next, then +9, +6, +5, +4, +3 ... of 255, each pixel half a point.
+    static let labelAlphas: [CGFloat] = [12, 35, 9, 6, 5, 4, 3, 3, 2, 2, 1, 1].map { $0 / 255 }
+    private let alphas: [CGFloat]
+    private let adds: Bool
     private static let step: CGFloat = 0.5
     /// The plain white overlay of the light appearance: the system's own glass already adds a little light at the edge over dark
     /// backdrops, so the measured overlay is taken at 88 %.
@@ -157,11 +163,13 @@ final class DockGlassRim: NSView {
     private var rings: [CALayer] = []
     var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(alphas: [CGFloat] = DockGlassRim.shelfAlphas, adds: Bool = false) {
+        self.alphas = alphas
+        self.adds = adds
+        super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
-        for _ in Self.alphas {
+        for _ in alphas {
             let ring = CALayer()
             ring.cornerCurve = .continuous
             ring.borderWidth = Self.step
@@ -181,11 +189,14 @@ final class DockGlassRim: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (i, ring) in rings.enumerated() {
-            if dark {
-                ring.borderColor = NSColor(white: Self.lumaGray, alpha: min(1, Self.alphas[i] * Self.lumaStrength)).cgColor
+            if adds {
+                ring.borderColor = NSColor.white.withAlphaComponent(alphas[i]).cgColor
+                ring.compositingFilter = "plusL"
+            } else if dark {
+                ring.borderColor = NSColor(white: Self.lumaGray, alpha: min(1, alphas[i] * Self.lumaStrength)).cgColor
                 ring.compositingFilter = "luminosityBlendMode"
             } else {
-                ring.borderColor = NSColor.white.withAlphaComponent(Self.alphas[i] * Self.plainStrength).cgColor
+                ring.borderColor = NSColor.white.withAlphaComponent(alphas[i] * Self.plainStrength).cgColor
                 ring.compositingFilter = nil
             }
         }
@@ -196,6 +207,24 @@ final class DockGlassRim: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// Keeps the light off the round ends of a capsule (the real label's ends carry a dark outline instead): full along the
+    /// straight part, gone by `radius` in from each end. Each ring carries its own mask: a mask on this view's own layer would
+    /// make it a group, and the rings' blend would then see nothing behind them.
+    var endFadeRadius: CGFloat? { didSet { needsLayout = true } }
+
+    private func applyEndFade(to ring: CALayer) {
+        guard let radius = endFadeRadius, ring.bounds.width > 0 else { ring.mask = nil; return }
+        let fade = (ring.mask as? CAGradientLayer) ?? CAGradientLayer()
+        let share = min(0.5, radius / ring.bounds.width)
+        fade.startPoint = CGPoint(x: 0, y: 0.5)
+        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        fade.frame = ring.bounds
+        fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        fade.locations = [NSNumber(value: Double(share * 0.3)), NSNumber(value: Double(share)),
+                          NSNumber(value: Double(1 - share)), NSNumber(value: Double(1 - share * 0.3))]
+        ring.mask = fade
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin()
@@ -204,6 +233,7 @@ final class DockGlassRim: NSView {
             let inset = CGFloat(i) * Self.step
             ring.frame = bounds.insetBy(dx: inset, dy: inset)
             ring.cornerRadius = max(0, cornerRadius - inset)
+            applyEndFade(to: ring)
         }
         CATransaction.commit()
     }
