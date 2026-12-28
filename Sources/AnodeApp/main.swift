@@ -319,6 +319,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         diskWriteSeries = seedDisk { $0.diskWriteBytesPerSec }
     }
 
+    /// See `MachineChange`: the other Mac's history, trend, lifetime drain and learned records go to a folder of their own.
+    private static func putAnotherMacsRecordsAside() {
+        guard !AppSandbox.isOn, !Settings.isTestRun, let support = AnodeFiles.applicationSupport?.appendingPathComponent("Anode") else { return }
+        let outcome = MachineChange.check(supportDirectory: support, machineID: MachineIdentity.current(),
+                                          settingsDefaults: Settings.appDefaults(), appDefaults: .standard)
+        switch outcome {
+        case .sameMac: break
+        case .recorded: FeatureLog.append("run.log", "this Mac recorded as the one these files belong to")
+        case let .putAside(folder, moved, cleared):
+            FeatureLog.append("run.log", "these files were made on another Mac: \(moved.joined(separator: ", ")) are in \"\(folder)\", and \(cleared.count) learned records were cleared")
+        case let .incomplete(failed):
+            FeatureLog.append("run.log", "files from another Mac could not all be put aside (\(failed.joined(separator: ", "))): will try again at the next launch")
+        }
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
         RunTrace.launch()
         // The sandboxed test copy keeps its settings in memory, so it does not say it: the answer would go in the person's own.
@@ -342,6 +357,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         })
         // Before the history is opened, which makes its file: whether Anode ran on this Mac before decides what an update keeps.
         Settings.shared.keepEarlierDefaults(existingInstall: !welcomeIsOwed || HistoryStore.existsOnThisMac)
+        // Files carried over from another Mac (a migration, a restore) describe that Mac's battery and drive: put aside, not read
+        // as this one's, before the history is opened.
+        Self.putAnotherMacsRecordsAside()
         store = HistoryStore()
         seedLiveGraphFromHistory()
         // The battery does not know the app restarted, so the trend must not
