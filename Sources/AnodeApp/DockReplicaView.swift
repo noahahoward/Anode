@@ -42,7 +42,6 @@ final class DockReplicaView: NSView, NSDraggingSource {
     private var dividerRepositions = false
     var onPointerLeft: () -> Void = {}
 
-    private var icons: [String: NSImage] = [:]
     private var hovered: DockReplicaTarget?
     private var pressed: DockReplicaTarget?
     private var dropTarget: DockReplicaTarget?
@@ -230,10 +229,7 @@ final class DockReplicaView: NSView, NSDraggingSource {
 
     private func icon(for item: TaskbarItem) -> NSImage? {
         guard let path = item.url?.path else { return nil }
-        if let cached = icons[path] { return cached }
-        let image = NSWorkspace.shared.icon(forFile: path)
-        icons[path] = image
-        return image
+        return TaskbarIconCache.shared.image(forFile: path)
     }
 
     /// The system's own Trash picture, empty or full.

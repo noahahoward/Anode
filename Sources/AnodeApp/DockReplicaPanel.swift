@@ -252,6 +252,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     }
 
     func update(zones: TaskbarZones, alignment: TaskbarAlignment, ordered: [TaskbarItem]) {
+        if TaskbarIconCache.shared.refreshIfStyleChanged() { view.needsDisplay = true }
         self.ordered = ordered
         if panel?.isVisible == true, !wasHidden { place() }
     }

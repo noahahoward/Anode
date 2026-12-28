@@ -41,7 +41,6 @@ final class TaskbarView: NSView, NSDraggingSource {
     /// An app was dragged onto the eye.
     var onHideDrop: (TaskbarItem) -> Void = { _ in }
 
-    private var icons: [String: NSImage] = [:]
     private var hovered: TaskbarTarget?
     /// What a drag in progress would drop onto: drawn like a hover so the person sees where the files will go.
     private var dropTarget: TaskbarTarget?
@@ -256,10 +255,7 @@ final class TaskbarView: NSView, NSDraggingSource {
 
     private func icon(for item: TaskbarItem) -> NSImage? {
         guard let path = item.url?.path else { return nil }
-        if let cached = icons[path] { return cached }
-        let image = NSWorkspace.shared.icon(forFile: path)
-        icons[path] = image
-        return image
+        return TaskbarIconCache.shared.image(forFile: path)
     }
 
     // ── Pointer ─────────────────────────────────────────────────────────────

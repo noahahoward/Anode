@@ -73,6 +73,7 @@ final class TaskbarPanel: TaskbarDisplay {
     }
 
     func update(zones: TaskbarZones, alignment: TaskbarAlignment, ordered: [TaskbarItem]) {
+        if TaskbarIconCache.shared.refreshIfStyleChanged() { view.needsDisplay = true }
         view.zones = zones
         view.alignment = alignment
     }
