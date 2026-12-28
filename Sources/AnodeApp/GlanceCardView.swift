@@ -141,13 +141,10 @@ final class GlanceCardView: NSView {
             // every mount. Free space is `...ForImportantUsage` — what the Finder
             // shows, and what you would actually get — not raw free bytes.
             if let v = StorageInfo.volumes().first {
-                func gb(_ b: Int64) -> String {
-                    String(format: "%.0f GB", Double(b) / 1_073_741_824)
-                }
                 if let free = v.availableBytes {
-                    rows.append(("Free", gb(free), "of \(gb(v.totalBytes))"))
+                    rows.append(("Free", MetricUnit.capacity(free), "of \(MetricUnit.capacity(v.totalBytes))"))
                 } else {
-                    rows.append(("Capacity", gb(v.totalBytes), nil))
+                    rows.append(("Capacity", MetricUnit.capacity(v.totalBytes), nil))
                 }
             }
             // NO pill: there is no honest disk-busy percentage to put there. The

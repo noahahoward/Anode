@@ -7,6 +7,9 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.39.4 — 2026-12-28
+- Disk sizes now read the way macOS shows them: a 4 TB drive says 4.00 TB instead of 3.6 TB. This covers the volumes in the storage details and the free space on the disk card. Memory sizes are unchanged.
+
 ## 1.39.3 — 2026-12-28
 - Moving to a new Mac (Migration Assistant, a restore, a copied home folder): Anode no longer treats the old Mac's records as this Mac's. The first launch on the new Mac puts the old battery and per-app energy history, the discharge trend, the lifetime drain, the learned charger speed and charge limit, and the old drive's write anchor into a folder called "From another Mac" inside Anode's support folder, and starts fresh. Your settings, clipboard history and wallpapers stay. An install made before this version cannot tell which Mac its files came from, so it keeps them.
 

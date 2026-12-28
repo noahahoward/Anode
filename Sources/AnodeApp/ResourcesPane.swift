@@ -917,14 +917,14 @@ final class ResourcesContent: NSView, PaneContentView {
             guard let used = v.usedBytes, let fraction = v.usedFraction else {
                 // A volume that will not report free space still gets its size
                 // stated; inventing a "used" figure for it would not.
-                specs.append(.row(v.name, MetricUnit.bytes.format(Double(v.totalBytes)),
+                specs.append(.row(v.name, MetricUnit.capacity(v.totalBytes),
                                   dim: true))
                 continue
             }
             specs.append(.row(v.name,
                               String(format: "%@ of %@",
-                                     MetricUnit.bytes.format(Double(used)),
-                                     MetricUnit.bytes.format(Double(v.totalBytes))),
+                                     MetricUnit.capacity(used),
+                                     MetricUnit.capacity(v.totalBytes)),
                               fill: fraction,
                               color: fraction >= 0.9 ? Palette.critical
                                    : (fraction >= 0.75 ? Palette.warn : Palette.accent)))
@@ -1258,7 +1258,7 @@ final class ResourcesContent: NSView, PaneContentView {
         var notes: [BodyItem] = [
             // The contradiction this feature would otherwise create, said once, in
             // the section that exists for exactly this. See `MetricUnit.siBytes`.
-            .row("TB above are decimal", "10¹² bytes — volume sizes are 1024-based",
+            .row("Disk sizes are decimal", "1 TB = 10¹² bytes, as macOS counts them",
                  dim: true),
         ]
         if unmoved {

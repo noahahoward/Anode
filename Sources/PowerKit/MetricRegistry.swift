@@ -161,10 +161,9 @@ public enum MetricUnit: CaseIterable {
             // days since the anchor has to come out as the number in the menu
             // bar, or one of them is wrong. It was caught in review once.
             //
-            // `.bytes` stays binary and must: it prints memory, caches and volume
-            // capacities, where 1024 is what macOS itself shows. The rule is that
-            // THE BASIS FOLLOWS THE SOURCE, not the app — and the only source
-            // that feeds this unit counts in thousands.
+            // `.bytes` stays binary and must: it prints memory and caches, where
+            // 1024 is what macOS itself shows. Disk capacities do not go through
+            // it: macOS counts those in thousands too (`MetricUnit.capacity`).
             //
             // One decimal below 10, none above: the `.percentPerHour` rule, not
             // `.bytesPerSecond`'s 100. This figure is a mean over thirty days or
@@ -205,6 +204,11 @@ extension MetricUnit {
     ///
     /// Two decimals at TB so 7.31 and 14.00 line up in a right-aligned column, and
     /// so the hundredth of a terabyte the drive actually reports survives.
+    public static func capacity(_ bytes: Int64) -> String {
+        siBytes(UInt64(max(0, bytes)))
+    }
+
+    /// Decimal bytes, the base macOS counts disks in (Finder, Disk Utility: a 4 TB drive is 4.00 TB, not 3.6).
     public static func siBytes(_ bytes: UInt64) -> String {
         let v = Double(bytes)
         if v >= 1e12 { return String(format: "%.2f TB", v / 1e12) }
