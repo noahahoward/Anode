@@ -212,6 +212,8 @@ final class DockReplicaPanel: TaskbarDisplay {
     /// Move the panel along the slide without laying anything out again.
     private func slideTo(_ fraction: CGFloat) {
         let wasIn = slide >= 1
+        // Checked as the shelf starts to come in, the moment a window on no desktop would show as no Dock.
+        if slide <= 0, fraction > 0 { replaceIfStranded() }
         slide = fraction
         guard let panel, let bounds = shownBounds else { return }
         let frame = slidFrame(bounds)
@@ -266,7 +268,25 @@ final class DockReplicaPanel: TaskbarDisplay {
             as? [[String: Any]] ?? []
         if ScreenState.showsFullScreenWindow(candidate, primaryHeight: candidate.frame.height, windowInfo: info) { return hide() }
         screen = candidate
+        replaceIfStranded()
         place()
+    }
+
+    /// macOS can leave the window on no desktop at all: AppKit still calls it visible, so it is never ordered in again and the
+    /// Dock cannot be brought up until Anode restarts. Ordering it out and back was measured not to recover one (see
+    /// `WindowPresence`), so the contents move to a new window.
+    private func replaceIfStranded() {
+        guard let old = panel, old.isStranded else { return }
+        FeatureLog.append("taskbar.log", "the Dock's window was on no desktop; made a new one (front app: "
+                          + (NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?") + ")")
+        old.orderOut(nil)
+        old.contentView = nil
+        let new = makePanel()
+        new.setFrame(old.frame, display: true)
+        panel = new
+        new.orderFrontRegardless()
+        applyVisibility()
+        if #available(macOS 26, *), let glass = effect as? DockGlassView { glass.retune() }
     }
 
     func hide() {
@@ -541,6 +561,13 @@ final class DockLabelPanel {
             frame = DockReplicaItems.sideLabel(textWidth: view.textWidth, tile: tile, shelf: shelf, orientation: orientation,
                                                screen: screen, hasSubtitle: subtitle != nil)
             view.hasArrow = false
+        }
+        // One left on no desktop would stay unseen however often it is shown (see `WindowPresence`).
+        if let old = panel, old.isStranded {
+            FeatureLog.append("taskbar.log", "the Dock label's window was on no desktop; made a new one")
+            old.orderOut(nil)
+            old.contentView = nil
+            self.panel = nil
         }
         let panel = panel ?? makePanel()
         self.panel = panel
