@@ -137,6 +137,7 @@ final class DockReplicaPanel: TaskbarDisplay {
     private var showsEye: Bool { optionHeld || view.isUnlocked }
 
     private var outsideTicks = 0
+    private var restingPointer = NSPoint.zero
 
     private func watchOption() {
         guard optionTimer == nil else { return }
@@ -149,6 +150,14 @@ final class DockReplicaPanel: TaskbarDisplay {
             if held != self.optionHeld {
                 self.optionHeld = held
                 self.place()
+            }
+            // A pointer at rest must have its own tile's name up: a move event that never arrived left another's showing.
+            let pointer = NSEvent.mouseLocation
+            let resting = pointer == self.restingPointer
+            self.restingPointer = pointer
+            if inside, self.slide >= 1, self.glide == nil, self.view.refreshHover(), resting {
+                FeatureLog.append("taskbar.log", "hover: the label was for another tile than the resting pointer is on; corrected, at ("
+                                  + "\(Int(pointer.x)), \(Int(pointer.y)))")
             }
             // A pointer that has been off the shelf for a second is no longer being watched; a move onto it starts this again.
             self.outsideTicks = inside ? 0 : self.outsideTicks + 1
@@ -218,7 +227,9 @@ final class DockReplicaPanel: TaskbarDisplay {
         guard let panel, let bounds = shownBounds else { return }
         let frame = slidFrame(bounds)
         if panel.frame != frame { panel.setFrame(frame, display: false) }
-        if fraction < 1 { label.hide(); view.resetHover() }
+        // At once, not faded: a label fading in place outlasts the Dock leaving under it. (A fade asked for on every frame of the
+        // slide also restarted its delay each time, so it only began when the slide was over.)
+        if fraction < 1 { label.hide(fade: false); view.resetHover() }
         applyVisibility()
         // In place under a pointer that has not moved since: it is on a tile, so label and grow it as a move would.
         if fraction >= 1, !wasIn {
@@ -545,6 +556,9 @@ final class DockReplicaPanel: TaskbarDisplay {
 final class DockLabelPanel {
     private var panel: NSPanel?
     private let view = DockLabelView(frame: .zero)
+    private let holder = NSView()
+
+    init() { holder.addSubview(view) }
 
     func show(text: String, subtitle: String? = nil, tile: CGRect, shelfTop: CGFloat, shelf: CGRect, orientation: DockOrientation,
               screen: CGRect) {
@@ -580,11 +594,18 @@ final class DockLabelPanel {
             })
             panel.alphaValue = 1
         }
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
-        view.frame = NSRect(origin: .zero, size: frame.size)
+        // Along a bottom Dock the window spans the screen and only the label moves inside it: moving and resizing the window for
+        // each tile left the drawn label frames behind a fast pointer (recorded 2026-12-28).
+        let window = orientation == .bottom
+            ? CGRect(x: screen.minX, y: frame.minY, width: screen.width, height: frame.height) : frame
+        if panel.frame != window { panel.setFrame(window, display: true) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        view.frame = frame.offsetBy(dx: -window.minX, dy: -window.minY)
         view.needsLayout = true
         view.layoutSubtreeIfNeeded()
         view.subviews.forEach { $0.needsDisplay = true }
+        CATransaction.commit()
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
@@ -636,7 +657,7 @@ final class DockLabelPanel {
         panel.isReleasedWhenClosed = false
         // The fade is this panel's own, not the system's.
         panel.animationBehavior = .none
-        panel.contentView = view
+        panel.contentView = holder
         return panel
     }
 }

@@ -7,6 +7,11 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.39.6 — 2026-12-28
+- Taskbar (beta), Dock replica: the name above an icon keeps up with a fast pointer much better.
+- The name now goes as soon as the Dock starts to hide, instead of staying behind for a moment.
+- If the name above the Dock is ever for a different icon than the one under the pointer, it now corrects itself.
+
 ## 1.39.5 — 2026-12-28
 - Taskbar (beta), Dock replica: fixed a case where the Dock would not come up until Anode was restarted. Anode now notices that macOS has left its window on no desktop and makes a new one. The name label above the icons gets the same check.
 
