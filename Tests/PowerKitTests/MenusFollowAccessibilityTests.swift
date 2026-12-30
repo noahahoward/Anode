@@ -53,7 +53,7 @@ final class MenusFollowAccessibilityTests: XCTestCase {
 
     private func descendants(of view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap { descendants(of: $0) } }
 
-    /// The true charge stands beside the title in the title's size, and follows the battery while the menu is open.
+    /// The true charge stands beside the title, smaller and on its baseline, and follows the battery while the menu is open.
     func testTheTrueChargeStandsBesideTheTitleAndFollowsTheBattery() throws {
         let view = BatteryMenuContentView()
         func labels() -> [NSTextField] { descendants(of: view).compactMap { $0 as? NSTextField } }
@@ -67,7 +67,9 @@ final class MenusFollowAccessibilityTests: XCTestCase {
         let label = try XCTUnwrap(trueCharge())
         XCTAssertEqual(label.stringValue, "97% True Batt")
         let title = try XCTUnwrap(labels().first { $0.stringValue == "Battery" })
-        XCTAssertEqual(label.font?.pointSize, title.font?.pointSize)
+        XCTAssertLessThan(try XCTUnwrap(label.font).pointSize, try XCTUnwrap(title.font).pointSize)
+        XCTAssertEqual(label.frame.minY + label.firstBaselineOffsetFromTop, title.frame.minY + title.firstBaselineOffsetFromTop, accuracy: 0.01)
+        XCTAssertGreaterThan(label.frame.minX, title.frame.minX + title.intrinsicContentSize.width)
         XCTAssertNotEqual(label.textColor, title.textColor)
         model.trueCharge = 96
         view.apply(model)

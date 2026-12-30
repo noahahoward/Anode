@@ -727,14 +727,24 @@ public final class SystemMetrics {
         /// an average hides one core cooking behind the rest (see
         /// `Sensors.Inventory.cpuPeak`). nil when not sampled.
         public var peakTemperature: Double? = nil
+
+        /// This sample with the sensors of a sweep made beside it, for drawing a sensor tab the moment it is picked rather than
+        /// a tick later. Unchanged when the sample has its own, or the sweep is older than `age`: an old number would look live.
+        public func filled(from sweep: SensorCache.Sweep?, noOlderThan age: TimeInterval, now: Date = Date()) -> Snapshot {
+            guard !sensorsSampled, let sweep, now.timeIntervalSince(sweep.at) <= age else { return self }
+            return Snapshot(cpu: cpu, memory: memory, gpu: gpu, network: network, disk: disk,
+                            cpuTemperature: sweep.inventory.cpuTemperature, gpuTemperature: sweep.inventory.gpuTemperature,
+                            fans: sweep.inventory.fans, sensorsSampled: true)
+        }
     }
 
     private let cpu = CPUUsage()
     private let net = NetworkThroughput()
     private let disk = DiskActivity()
-    /// Sensor discovery walks 3,588 SMC keys on first use, so it is not something
-    /// to do on every tick of a monitor that must stay near zero cost.
-    private var lastSensors: (cpu: Double?, gpu: Double?, peak: Double?, fans: [FanInfo], at: Date)?
+    /// What the last sweep came to, and which sweep that was. The sweeps themselves, and the rule that there is at most one
+    /// every five seconds, are `SensorCache`'s.
+    private var lastSensors: (cpu: Double?, gpu: Double?, peak: Double?, at: Date)?
+    private let sensors: SensorCache
     private var cpuDies = DieTemperatureFilter()
     private var gpuDies = DieTemperatureFilter()
 
@@ -749,7 +759,18 @@ public final class SystemMetrics {
         let gpu = gpuDies.update(family(["Tg"]), now: now)
         return (cpu?.mean, gpu?.mean, [cpu?.peak, gpu?.peak].compactMap { $0 }.max())
     }
-    private let sensorInterval: TimeInterval = 5
+
+    /// The figures of the cache's sweep. A sweep is steadied once, however many ticks read it.
+    private func readSensors() -> (cpu: Double?, gpu: Double?, peak: Double?, fans: [FanInfo]) {
+        let sweep = sensors.sweepIfStale()
+        if lastSensors?.at != sweep.at {
+            let steadied = steadiedTemperatures(sweep.inventory, now: sweep.at)
+            lastSensors = (steadied.cpu, steadied.gpu, steadied.peak, sweep.at)
+        }
+        // The temperatures keep the cached value; the fans do not, while the user is driving them. See `fansAreDriven`.
+        return (lastSensors?.cpu, lastSensors?.gpu, lastSensors?.peak,
+                fansAreDriven ? Sensors.fansNow() : sweep.inventory.fans)
+    }
 
     /// This app is holding a fan, so its speed is FEEDBACK rather than telemetry.
     ///
@@ -766,7 +787,7 @@ public final class SystemMetrics {
     /// with.
     public var fansAreDriven = false
 
-    public init() {}
+    public init(sensors: SensorCache = .shared) { self.sensors = sensors }
 
     /// Which subsystems a caller actually needs this tick.
     ///
@@ -792,26 +813,7 @@ public final class SystemMetrics {
         var peak: Double?
         var fans: [FanInfo] = []
 
-        if needs.contains(.sensors) {
-            if let last = lastSensors, Date().timeIntervalSince(last.at) < sensorInterval {
-                cpuTemp = last.cpu; gpuTemp = last.gpu; peak = last.peak
-                // The temperatures keep the cached value; the fans do not, while
-                // the user is driving them. See `fansAreDriven`.
-                fans = fansAreDriven ? Sensors.fansNow() : last.fans
-            } else {
-                // ONE sweep, three figures. These used to be three separate
-                // calls, and each one re-reads every classified SMC key and
-                // every fan — there is no cache beneath them. Measured: 88 ms
-                // wall / 9.1 ms CPU per sweep, so three cost 264 ms / 28 ms to
-                // read the same keys three times. At this 5 s cadence that was
-                // 0.56% of one core, larger than every other window-open cost
-                // in the app combined.
-                let inv = Sensors.inventory()
-                (cpuTemp, gpuTemp, peak) = steadiedTemperatures(inv, now: Date())
-                fans = inv.fans
-                lastSensors = (cpuTemp, gpuTemp, peak, fans, Date())
-            }
-        }
+        if needs.contains(.sensors) { (cpuTemp, gpuTemp, peak, fans) = readSensors() }
 
         // A skipped subsystem yields its zero/empty value, NOT a stale one. The
         // registry then reports "no data" rather than a number from a minute ago
@@ -834,26 +836,7 @@ public final class SystemMetrics {
         var peak: Double?
         var fans: [FanInfo] = []
 
-        if includeSensors {
-            if let last = lastSensors, Date().timeIntervalSince(last.at) < sensorInterval {
-                cpuTemp = last.cpu; gpuTemp = last.gpu; peak = last.peak
-                // The temperatures keep the cached value; the fans do not, while
-                // the user is driving them. See `fansAreDriven`.
-                fans = fansAreDriven ? Sensors.fansNow() : last.fans
-            } else {
-                // ONE sweep, three figures. These used to be three separate
-                // calls, and each one re-reads every classified SMC key and
-                // every fan — there is no cache beneath them. Measured: 88 ms
-                // wall / 9.1 ms CPU per sweep, so three cost 264 ms / 28 ms to
-                // read the same keys three times. At this 5 s cadence that was
-                // 0.56% of one core, larger than every other window-open cost
-                // in the app combined.
-                let inv = Sensors.inventory()
-                (cpuTemp, gpuTemp, peak) = steadiedTemperatures(inv, now: Date())
-                fans = inv.fans
-                lastSensors = (cpuTemp, gpuTemp, peak, fans, Date())
-            }
-        }
+        if includeSensors { (cpuTemp, gpuTemp, peak, fans) = readSensors() }
 
         return Snapshot(cpu: cpu.sample(),
                         memory: MemoryUsage.sample(),

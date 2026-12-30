@@ -776,7 +776,7 @@ final class SensorsPane: SystemPane {
     /// of CPU. This pane used to call `Sensors.temperatures()` inline on every
     /// tick, so simply having it open put 90 ms of blocked IOKit and 10 ms of CPU
     /// on the main thread every 2 s.
-    private let sensors = SensorCache()
+    private let sensors = SensorCache.shared
     private let queue = DispatchQueue(label: "com.anode.sensorspane", qos: .utility)
     private var sweeping = false
 

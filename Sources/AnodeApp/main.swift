@@ -671,7 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
                 if UltraQuiet.isOn { ScreenWatch.shared.update() }
                 let awake = self.windowIsWorthDrawing
                 self.restartTimer(hidden: !awake)
-                if awake { self.refresh() }
+                if awake { self.warmSensors(); self.refresh() }
             }
         // Ultra Low Power Mode starting or ending decides how fast the tick runs (a minute, battery only), and whether the game strip
         // may be up. Posted for every change the controller makes, so this is only a re-read: the timer is rebuilt only when the
@@ -1697,9 +1697,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             // this tab had no bar at all for a while. A range invents nothing: both
             // ends are readings the machine reported and the mark is their mean.
             //
-            // Off the same cached sweep the Sensors pane just did, so this is a
-            // read of a dictionary rather than a second 90 ms walk of the SMC.
-            let temps = Sensors.temperatures()
+            // Off the same cached sweep the Sensors pane draws. Never
+            // `Sensors.temperatures()` here: that is a sweep of its own, 90 ms of
+            // blocked IOKit on the main thread.
+            let temps = SensorCache.shared.latest ?? []
             guard let coolest = temps.min(by: { $0.value < $1.value }),
                   let hottest = temps.max(by: { $0.value < $1.value })
             else { return false }
@@ -2307,7 +2308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             // dictionary read, not a second SMC walk. Only while one is picked and
             // only on the tab that sweeps, so it costs nothing the rest of the time.
             if let picked = sensorsPane.pickedSensor,
-               let r = Sensors.temperatures().first(where: { $0.qualifiedName == picked }) {
+               let r = SensorCache.shared.latest?.first(where: { $0.qualifiedName == picked }) {
                 pickedSensorSeries.append(.init(time: now, value: r.value,
                                                 detail: String(format: "%.1f °C", r.value)))
             }
@@ -2808,9 +2809,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     // The main menu lives in AppMenu.swift: it grew from one submenu to five, and
     // the Edit menu it now carries is what makes ⌘C/⌘V work at all.
 
+    /// A sweep this young is shown on a sensor tab as it opens; an uncovered window makes a new one only when it is older.
+    static let sensorsWarmFor: TimeInterval = 60
+
+    /// Read the SMC when the window opens, whichever tab is showing, so that Sensors, Fans, Resources and Hardware have their
+    /// readings when they are picked. One sweep, off the main thread (the first of a run takes the longest: it finds the
+    /// sensors). After it the SMC is read only for a tab that shows it, as before. Not in Ultra Low Power Mode.
+    func warmSensors() {
+        guard !UltraQuiet.isOn else { return }
+        DispatchQueue.global(qos: .userInitiated).async { SensorCache.shared.warm(ifOlderThan: Self.sensorsWarmFor) }
+    }
+
     /// Push the latest readings into whichever whole-machine pane is showing.
     func refreshPane() {
-        guard !lens.isPerProcess, let sys = lastSystem else { return }
+        guard !lens.isPerProcess,
+              let sys = lastSystem?.filled(from: SensorCache.shared.latestSweep, noOlderThan: Self.sensorsWarmFor) else { return }
         switch lens {
         case .resources:
             let measured = rows.compactMap { r in r.swappedBytes.map { (name: r.name, bytes: $0) } }
@@ -3007,6 +3020,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             case .processes: main.showPane(nil)
             }
             refreshPane()
+            // The last tick did not read what this tab shows: read it now, not at the next tick.
+            if lens.needs.contains(.sensors), lastSystem?.sensorsSampled == false, windowIsWorthDrawing { refresh() }
             return
         }
         main.showPane(nil)

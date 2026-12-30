@@ -7,6 +7,11 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.40.2 — 2026-12-30
+- Sensors, Fans, Resources and Hardware show their temperatures and fan speeds sooner: Anode reads the sensors once when its window opens, instead of waiting until you pick one of those tabs.
+- The Sensors tab no longer holds up the window while it reads: its temperature bar and the line of a picked sensor each read every sensor again, on the part of the app that draws. All of them now share one reading.
+- In the Battery menu, "True Batt" is a little smaller and stands a little further from the title.
+
 ## 1.40.1 — 2026-12-29
 - Nothing changes in the app itself. Anode's own tests now run out of sight, without taking the focus, so the Mac can be used while they run.
 - The test of the Uninstall button closes only the Terminal windows it opened itself.

@@ -354,9 +354,11 @@ final class BatteryMenuContentView: NSView {
             addSubview(title)
             guard let charge = model.trueCharge else { break }
             var beside = f
-            beside.origin.x += ceil(title.intrinsicContentSize.width) + 2
+            beside.origin.x += ceil(title.intrinsicContentSize.width) + 6
             beside.size.width = f.maxX - beside.minX
-            let l = label(BatteryMenuModel.trueChargeText(charge), beside, size: 13, weight: .regular, color: Self.secondary)
+            let l = label(BatteryMenuModel.trueChargeText(charge), beside, size: 11, weight: .regular, color: Self.secondary)
+            // Smaller than the title, and on the same baseline.
+            l.frame.origin.y += title.firstBaselineOffsetFromTop - l.firstBaselineOffsetFromTop
             l.toolTip = "What the battery really holds. macOS's own percentage is rounded, and reads 100% for a while after it is lower."
             trueChargeLabel = l
             addSubview(l)

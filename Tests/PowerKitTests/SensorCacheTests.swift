@@ -126,6 +126,81 @@ final class SensorCacheTests: XCTestCase {
         XCTAssertEqual(cache.age ?? -1, 3, accuracy: 0.001)
     }
 
+    // ── The window opening ──────────────────────────────────────────────────
+
+    func testWarmingReadsOnceAndTheTabThatFollowsReadsNothing() {
+        let (cache, smc, clock) = makeCache()
+        cache.warm(ifOlderThan: 60)
+        XCTAssertEqual(smc.sweeps, 1)
+        clock.advance(2)
+        XCTAssertEqual(cache.refreshIfStale()?.count, 1)
+        XCTAssertEqual(smc.sweeps, 1)
+    }
+
+    /// A window uncovered again and again must not sweep each time.
+    func testWarmingAgainReadsOnlyWhenTheLastSweepIsOld() {
+        let (cache, smc, clock) = makeCache()
+        cache.warm(ifOlderThan: 60)
+        clock.advance(59)
+        cache.warm(ifOlderThan: 60)
+        XCTAssertEqual(smc.sweeps, 1)
+        clock.advance(1)
+        cache.warm(ifOlderThan: 60)
+        XCTAssertEqual(smc.sweeps, 2)
+    }
+
+    private func sweep(at: Date) -> SensorCache.Sweep {
+        let fan = FanInfo(index: 0, currentRPM: 2000, minRPM: 1000, maxRPM: 6000, targetRPM: nil)
+        let cpu = SensorReading(key: "Tp00", name: "CPU", kind: .temperature, value: 50, unit: "°C")
+        let all = Sensors.Inventory(keysTotal: 1, keysDecoded: 1, readings: [cpu], fans: [fan], rejected: [])
+        return .init(inventory: all, temperatures: all.temperatures, at: at)
+    }
+
+    /// A tab picked before its first tick shows the opening's sweep, not "waiting"; never one too old to pass as current.
+    func testASampleWithoutSensorsIsFilledFromAYoungSweepOnly() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let metrics = SystemMetrics(sensors: makeCache().0)
+        let skipped = metrics.sample(needs: [])
+        let young = skipped.filled(from: sweep(at: now - 30), noOlderThan: 60, now: now)
+        XCTAssertTrue(young.sensorsSampled)
+        XCTAssertEqual(young.fans.count, 1)
+        XCTAssertEqual(young.cpuTemperature, 50)
+        XCTAssertFalse(skipped.filled(from: sweep(at: now - 61), noOlderThan: 60, now: now).sensorsSampled)
+        XCTAssertFalse(skipped.filled(from: nil, noOlderThan: 60, now: now).sensorsSampled)
+        let own = metrics.sample(needs: .sensors)
+        XCTAssertTrue(own.filled(from: sweep(at: now), noOlderThan: 60, now: now).fans.isEmpty, "a sample's own sensors stay")
+    }
+
+    /// The tick and the panes share one cache, so a tick after the pane's sweep reads nothing.
+    func testTheTickReadsThroughTheSameCache() {
+        let (cache, smc, _) = makeCache()
+        cache.refreshIfStale()
+        let metrics = SystemMetrics(sensors: cache)
+        XCTAssertEqual(metrics.sample(needs: .sensors).cpuTemperature, 50)
+        _ = metrics.sample(needs: .sensors)
+        XCTAssertEqual(smc.sweeps, 1)
+    }
+
+    /// `Sensors.temperatures()` is a whole sweep. Called from the window's drawing it stopped the main thread for 90 ms a tick.
+    func testTheAppNeverSweepsOutsideTheCache() throws {
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AnodeApp")
+        for file in try FileManager.default.contentsOfDirectory(at: app, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+            where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                for call in ["temperatures", "inventory", "all", "hottest", "cpuTemperature", "gpuTemperature"] {
+                    XCTAssertNil(line.range(of: "\\bSensors\\.\(call)\\(", options: .regularExpression), "\(file.lastPathComponent): \(line)")
+                }
+            }
+        }
+    }
+
+    func testOpeningTheWindowWarmsTheSensors() throws {
+        let main = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/AnodeApp/main.swift"), encoding: .utf8)
+        XCTAssertTrue(main.contains("if awake { self.warmSensors(); self.refresh() }"))
+    }
+
     // ── Concurrency ─────────────────────────────────────────────────────────
 
     /// The SMC user client is one serialized resource. Several threads that all see
