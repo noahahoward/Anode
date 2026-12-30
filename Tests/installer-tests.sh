@@ -1706,29 +1706,52 @@ close_terminal_window_on() {   # close_terminal_window_on TTY
     -e "if (count of tabs of w) is 1 and (tty of tab 1 of w) is \"/dev/$1\" then close w saving no" \
     -e 'end try' -e 'end repeat' -e 'end tell' >/dev/null 2>&1
 }
-# The Uninstall button opens a Terminal window, which launches Terminal if it was not running; what the run leaves of Terminal is
-# looked at, so that it ends as it began: windows it did not have before are closed (the uninstall window if it stayed, and any
-# blank one Terminal opens on its own), and Terminal is quit if the run launched it and nothing of the person's is in it.
+# The Uninstall button opens a Terminal window, which launches Terminal if it was not running. The person may be using Terminal
+# at the same time, so only what this run opened is looked at and closed, by window id: the uninstall's window (found by its
+# terminal's name) and, when the run launched Terminal, the blank one Terminal opens by itself in that moment. A window that
+# comes or goes later is the person's. Terminal is quit only if the run launched it and no window is left in it.
 terminal_running() { /usr/bin/pgrep -x Terminal >/dev/null 2>&1; }
 terminal_window_ids() {   # one id a line; nothing when Terminal is not running (never started by this) or may not be asked
   terminal_running || return 0
   /usr/bin/osascript -e 'tell application "Terminal" to get id of every window' 2>/dev/null | /usr/bin/tr ',' '\n' | /usr/bin/tr -d ' ' | /usr/bin/grep .
 }
-tidy_terminal() {   # tidy_terminal WAS_RUNNING IDS_BEFORE
-  local was="$1" before="$2" id
+terminal_window_on() {   # terminal_window_on TTY: the id of the window with that one tab
   terminal_running || return 0
-  for id in $(terminal_window_ids); do
-    printf '%s\n' "$before" | /usr/bin/grep -qx "$id" || /usr/bin/osascript -e "tell application \"Terminal\" to close (every window whose id is $id) saving no" >/dev/null 2>&1
-  done
-  if [ "$was" = 0 ] && [ -z "$(terminal_window_ids)" ]; then /usr/bin/osascript -e 'tell application "Terminal" to quit' >/dev/null 2>&1; fi
+  /usr/bin/osascript -e 'tell application "Terminal"' -e 'repeat with w in windows' -e 'try' \
+    -e "if (count of tabs of w) is 1 and (tty of tab 1 of w) is \"/dev/$1\" then return id of w" \
+    -e 'end try' -e 'end repeat' -e 'end tell' 2>/dev/null | /usr/bin/grep .
+}
+TERM_OPENED=""
+note_terminal_opened() {   # note_terminal_opened WAS_RUNNING TTY: the windows this run opened, in TERM_OPENED
+  if [ "$1" = 0 ]; then TERM_OPENED="$(terminal_window_ids)"; else TERM_OPENED="$(terminal_window_on "$2")"; fi
+  [ -n "$TERM_OPENED" ]
+}
+terminal_opened_left() {   # those of them that are still there
+  local id
+  for id in $(terminal_window_ids); do printf '%s\n' "$TERM_OPENED" | /usr/bin/grep -x "$id"; done
   return 0
 }
-terminal_as_found() {   # terminal_as_found WAS_RUNNING IDS_BEFORE
-  if [ "$1" = 0 ]; then ! terminal_running; else [ "$(terminal_window_ids | /usr/bin/sort)" = "$(printf '%s\n' "$2" | /usr/bin/sort | /usr/bin/grep .)" ]; fi
+tidy_terminal() {   # tidy_terminal WAS_RUNNING
+  local id
+  for id in $(terminal_opened_left); do
+    /usr/bin/osascript -e "tell application \"Terminal\" to close (every window whose id is $id) saving no" >/dev/null 2>&1
+  done
+  if [ "$1" = 0 ] && terminal_running && [ -z "$(terminal_window_ids)" ]; then /usr/bin/osascript -e 'tell application "Terminal" to quit' >/dev/null 2>&1; fi
+  return 0
+}
+terminal_settled() {   # terminal_settled WAS_RUNNING: nothing this run opened is left, nor a Terminal it launched with no window in it
+  [ -z "$(terminal_opened_left)" ] || return 1
+  [ "$1" = 1 ] || ! terminal_running || [ -n "$(terminal_window_ids)" ]
 }
 unregister_test_copy() { /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$1" >/dev/null 2>&1; }
 build_ui_driver() { /usr/bin/swiftc -O "$ROOT/Tests/ui/anode-ui.swift" -o "$T/anode-ui" > "$T/anode-ui-build.log" 2>&1; }
 ui() { "$T/anode-ui" "$@"; }
+# The copy's windows are real but cannot be seen, and it does not come to the front, so the Mac can be used meanwhile
+# (Tests/QuietWindows; ANODE_TEST_SHOW_WINDOWS=1 shows them). It is loaded into the copy's process, not built into the app.
+build_quiet_windows() {
+  /usr/bin/clang -dynamiclib -fobjc-arc -O -framework AppKit -I "$ROOT/Tests/QuietWindows/include" \
+    "$ROOT/Tests/QuietWindows/QuietWindows.m" -o "$T/quiet-windows.dylib" > "$T/quiet-windows-build.log" 2>&1
+}
 # The installed app becomes the test copy: another identifier (AppSandbox turns on for that one and for nothing else), signed
 # again because the signature covers the identifier.
 make_test_copy() { /usr/bin/plutil -replace CFBundleIdentifier -string "$TEST_COPY_ID" "$1/Contents/Info.plist" && /usr/bin/codesign --force --deep --sign - "$1" >/dev/null 2>&1; }
@@ -1786,9 +1809,10 @@ start_test_copy() {   # start_test_copy HOME APP: the pid in UI_PID
   local h="$1" app="$2"
   case "$app" in "$T"/*) ;; *) return 1 ;; esac
   [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null)" = "$TEST_COPY_ID" ] || return 1
-  [ -x "$T/door.sh" ] || return 1
+  [ -x "$T/door.sh" ] && [ -f "$T/quiet-windows.dylib" ] || return 1
   /usr/bin/env -i HOME="$h" CFFIXED_USER_HOME="$h" PATH="/usr/bin:/bin:/usr/sbin:/sbin" USER="$(/usr/bin/id -un)" LOGNAME="$(/usr/bin/id -un)" \
-    ANODE_SANDBOX_DOOR="$T/door.sh" "$app/Contents/MacOS/AnodeApp" > "$T/test-copy.out" 2>&1 &
+    ANODE_SANDBOX_DOOR="$T/door.sh" DYLD_INSERT_LIBRARIES="$T/quiet-windows.dylib" ANODE_TEST_SHOW_WINDOWS="${ANODE_TEST_SHOW_WINDOWS:-}" \
+    "$app/Contents/MacOS/AnodeApp" > "$T/test-copy.out" 2>&1 &
   UI_PID=$!
   REAL_PIDS+=("$UI_PID"); echo "$UI_PID" >> "$T/test-pids"
 }
@@ -1862,6 +1886,9 @@ if [ "$FULL" = 1 ]; then
   elif ! build_ui_driver; then
     UI_NOTE="the driver did not build"
     bad "the Accessibility driver builds" "$(tail -5 "$T/anode-ui-build.log")"
+  elif ! build_quiet_windows; then
+    UI_NOTE="what keeps the copy's windows out of sight did not build"
+    bad "what keeps the copy's windows out of sight builds"   "$(tail -5 "$T/quiet-windows-build.log")"
   elif ! ui trusted; then
     UI_NOTE="no Accessibility"
     bad "the program running this test may press buttons in another (Accessibility)" "Allow the Terminal or editor this is run from in System Settings › Privacy & Security › Accessibility, or set ANODE_TEST_NO_UI=1 to run the uninstaller directly."
@@ -1870,13 +1897,13 @@ if [ "$FULL" = 1 ]; then
     make_test_copy "$APP"
     check "the installed app becomes the test copy, and is still signed" copy_is_ready "$APP"
     real_snapshot "$T/real-before"
-    TERM_WAS_RUNNING=0; terminal_running && TERM_WAS_RUNNING=1
-    TERM_IDS_BEFORE="$(terminal_window_ids)"
+    TERM_WAS_RUNNING=1   # looked at right before the press that opens Terminal, so that one the person opens meanwhile is theirs
     write_door "$H" "$APP"
     start_test_copy "$H" "$APP"
     UI_OK=1
     ui_step "the copy starts and is running"                  wait_until 10 alive "$UI_PID"
     ui_step "its window opens"                                ui window "$UI_PID" Anode 60
+    [ -n "${ANODE_TEST_SHOW_WINDOWS:-}" ] || ui_step "…where it cannot be seen, and not in front" ui quiet "$UI_PID"
     # A fresh install is welcomed first (the copy's settings are new, in memory): the notice, then nothing else asked of the Mac.
     ui_step "the welcome notice of a fresh install appears"   ui text "$UI_PID" "$(welcome_title)" 30
     ui_step "…and says what Anode may ask of the Mac"         welcome_says "$UI_PID"
@@ -1884,8 +1911,11 @@ if [ "$FULL" = 1 ]; then
     ui_step "…and goes away"                                  ui absent "$UI_PID" "$(welcome_title)" 15
     ui_step "Settings opens from its Settings menu"           ui menu "$UI_PID" Settings "Open Settings…"
     ui_step "…and the Uninstall button is pressed"            ui press "$UI_PID" "Uninstall Anode…" 30
+    [ -n "${ANODE_TEST_SHOW_WINDOWS:-}" ] || ui_step "…still out of sight, and not in front" ui quiet "$UI_PID"
+    terminal_running || TERM_WAS_RUNNING=0
     ui_step "…and its question is answered Uninstall"         ui press "$UI_PID" "Uninstall" 30
     ui_step "Terminal opens and runs the uninstaller through the door" wait_until 90 present "$T/ui-tty"
+    ui_step "…in a window of its own"                         note_terminal_opened "$TERM_WAS_RUNNING" "$(cat "$T/ui-tty" 2>/dev/null)"
     ui_step "the app is quit for it"                          wait_until 60 gone "$UI_PID"
     ui_step "the uninstaller finishes"                        wait_until 120 present "$T/ui-status"
     ui_step "…and ends with status 0"                         [ "$(cat "$T/ui-status" 2>/dev/null)" = 0 ]
@@ -1893,8 +1923,8 @@ if [ "$FULL" = 1 ]; then
     # A window that is still there (the run stopped, or the countdown did not close it) is closed, so a failure leaves none.
     if [ -s "$T/ui-tty" ] && ! tty_free "$(cat "$T/ui-tty")"; then close_terminal_window_on "$(cat "$T/ui-tty")"; fi
     sleep 1   # (Terminal has just closed the window: what it opens or keeps by itself after that is settled)
-    tidy_terminal "$TERM_WAS_RUNNING" "$TERM_IDS_BEFORE"
-    check "Terminal is as it was before the run (windows, and whether it was running)" terminal_as_found "$TERM_WAS_RUNNING" "$TERM_IDS_BEFORE"
+    tidy_terminal "$TERM_WAS_RUNNING"
+    check "nothing this run opened in Terminal is left"       wait_until 10 terminal_settled "$TERM_WAS_RUNNING"
     gone "$UI_PID" || kill "$UI_PID" 2>/dev/null
     : > "$T/test-pids"
     unregister_test_copy "$APP"

@@ -10,9 +10,11 @@
 //   anode-ui press PID TITLE SECONDS          wait for a button titled TITLE (exactly), then press it
 //   anode-ui text PID PART SECONDS            wait for any text on screen (a title, label or value) containing PART
 //   anode-ui absent PID PART SECONDS          wait for no text on screen to contain PART
+//   anode-ui quiet PID                        exit 0 if it has windows, none can be seen, and it is not the app in front
 //   anode-ui list PID                         what is on screen, for the diagnosis
 //
 // Exit status: 0 done, 1 not found in time, 2 wrong use, 3 Accessibility is not granted to the process that runs this.
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -123,6 +125,16 @@ case "press":
     if result == .success || result == .cannotComplete { exit(0) }
     FileHandle.standardError.write(Data("pressing “\(args[3])” failed: \(result.rawValue)\n".utf8))
     exit(1)
+
+case "quiet":
+    let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+        .filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid }
+    let seen = onScreen.filter { ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
+    for w in seen { FileHandle.standardError.write(Data("can be seen: \(w[kCGWindowBounds as String] ?? "") layer \(w[kCGWindowLayer as String] ?? "")\n".utf8)) }
+    let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    if inFront { FileHandle.standardError.write(Data("it is the app in front\n".utf8)) }
+    if onScreen.isEmpty { FileHandle.standardError.write(Data("it has no window on screen\n".utf8)) }
+    exit(!onScreen.isEmpty && seen.isEmpty && !inFront ? 0 : 1)
 
 case "list":
     for w in windows(app) {

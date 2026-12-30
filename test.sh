@@ -10,7 +10,10 @@
 #                            errors in what the install prints and for anything the uninstall left behind, and that this
 #                            Mac's own Anode did not change. Needs Accessibility for the Terminal or editor it is run from
 #                            (ANODE_TEST_NO_UI=1 runs the uninstaller directly instead). Compiles the app again, a few
-#                            minutes, and shows windows on screen. Run it before a push.
+#                            minutes. Run it before a push. The Mac can be used meanwhile: the windows of the tests
+#                            are out of sight and take no focus (Tests/QuietWindows; ANODE_TEST_SHOW_WINDOWS=1 shows
+#                            them), and one Terminal window opens behind the others for a few seconds. Leave Anode's own
+#                            settings alone until it ends: it fails if this Mac's Anode changed.
 #   ./test.sh --install-hook make git run --quick before every push; `git push --no-verify` skips it once
 #
 # The suite includes the installer and uninstaller tests (Tests/installer-tests.sh), which never touch this
