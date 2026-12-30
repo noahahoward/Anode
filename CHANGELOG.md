@@ -7,6 +7,11 @@ feature or a visible change in how something works, the first only for a rewrite
 Nothing was bumped between 1.0.0 and 1.15.0. Those versions were assigned afterwards from the history and exist as
 git tags (`git show v1.7.0`); builds made before 1.15.0 still say 1.0.0 in their About box.
 
+## 1.40.0 — 2026-12-29
+- Top Up (Charge to Full) stays on until you end it. It used to stop the moment the charger was unplugged, even for two seconds, and the limit went back to yours without a word. Now it charges to 100% and stays there through unplugging, sleep, updates and restarts, whatever your limit, week or Ready By say. Press it again to go back to your limit; starting a drain or switching Charge Control off ends it too.
+- While Anode is closed, macOS's own charge settings are in force, as before; Top Up carries on when Anode opens.
+- The Battery menu shows the charge the battery really holds beside its title ("97% True Batt"). macOS's own percentage reads a little higher, and stays at 100% for a while after you unplug. The time left is worked out from the true charge.
+
 ## 1.39.6 — 2026-12-28
 - Taskbar (beta), Dock replica: the name above an icon keeps up with a fast pointer much better.
 - The name now goes as soon as the Dock starts to hide, instead of staying behind for a moment.

@@ -53,6 +53,27 @@ final class MenusFollowAccessibilityTests: XCTestCase {
 
     private func descendants(of view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap { descendants(of: $0) } }
 
+    /// The true charge stands beside the title in the title's size, and follows the battery while the menu is open.
+    func testTheTrueChargeStandsBesideTheTitleAndFollowsTheBattery() throws {
+        let view = BatteryMenuContentView()
+        func labels() -> [NSTextField] { descendants(of: view).compactMap { $0 as? NSTextField } }
+        func trueCharge() -> NSTextField? { labels().first { $0.stringValue.hasSuffix("True Batt") } }
+        var model = battery
+        model.trueCharge = nil
+        view.apply(model)
+        XCTAssertNil(trueCharge(), "nothing is shown when the gauge does not say")
+        model.trueCharge = 97
+        view.apply(model)
+        let label = try XCTUnwrap(trueCharge())
+        XCTAssertEqual(label.stringValue, "97% True Batt")
+        let title = try XCTUnwrap(labels().first { $0.stringValue == "Battery" })
+        XCTAssertEqual(label.font?.pointSize, title.font?.pointSize)
+        XCTAssertNotEqual(label.textColor, title.textColor)
+        model.trueCharge = 96
+        view.apply(model)
+        XCTAssertEqual(trueCharge()?.stringValue, "96% True Batt")
+    }
+
     /// The row's press (a click, or VoiceOver's) reaches the controller with the app's name.
     func testPressingAnEnergyAppRowOpensTheLedgerOnThatApp() throws {
         let (defaults, suite) = try TestDefaults.make(owner: "BatteryMenuView", test: name)

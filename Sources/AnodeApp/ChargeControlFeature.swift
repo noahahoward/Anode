@@ -172,7 +172,7 @@ final class ChargeControlFeature: BetaFeature {
 
     // ── Words ───────────────────────────────────────────────────────────────
 
-    static let fullChargeTip = "Charge to 100% this once. It ends when you unplug."
+    static let fullChargeTip = "Charge to 100% and stay there, whatever the limit or schedule, until you press it again."
     static let installTip = "The Anode helper is needed for Soft Drain to Limit, Ready By, and holding the charge anywhere but "
         + "80, 85, 90, 95 or 100%."
     static let fullChargeBlockedTip = "Charge to Full needs the charger."
@@ -742,8 +742,8 @@ final class ChargeControlFeature: BetaFeature {
             label.textColor = usable ? .labelColor : .disabledControlTextColor
         }
 
-        // A button that would undo itself at once waits, and says why: Charge to Full and a drain both end when the
-        // cable is out, and a drain ends at the limit. One already pressed can always be pressed again to stop.
+        // A button that would undo itself at once waits, and says why: Charge to Full needs the cable to start, and a
+        // drain ends when the cable is out and at the limit. One already pressed can always be pressed again to stop.
         let cable = c?.isCablePresent ?? false
         let percent = c?.batteryPercent
         let fullChargeRequested = c?.isFullChargeRequested == true, drainRequested = c?.isDrainRequested == true

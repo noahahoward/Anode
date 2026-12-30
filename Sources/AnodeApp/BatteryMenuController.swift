@@ -44,7 +44,7 @@ protocol ChargeLimiting: AnyObject {
     /// Hard Drain has something to do now (the battery is above the level it comes down to).
     var canHardDrain: Bool { get }
     func pressSoftDrain()
-    /// Top Up: charge to 100% this once (it ends when the charger is unplugged); pressed again, cancel.
+    /// Top Up: charge to 100% and stay there until pressed again.
     var topUpRunning: Bool { get }
     /// The charger is in, so Top Up has something to do.
     var canTopUp: Bool { get }
@@ -91,6 +91,8 @@ final class BatteryMenuController {
     /// Everything Anode has measured, as of its last sweep, read only while the menu is open: the menu lists the apps of it that
     /// use significant energy (`SignificantEnergy`).
     private let energyApps: () -> [SignificantEnergy.Candidate]
+    /// The charge the battery really holds, in percent; nil when it is not known.
+    private let trueCharge: () -> Double?
     /// The names on the open menu now: a row at the line stays until its app falls well below it.
     private var listedApps = Set<String>()
     /// Told when the menu opens and closes: while it is open the app measures at the pace of someone reading.
@@ -129,7 +131,8 @@ final class BatteryMenuController {
          native: NativeIconHosting, pollInterval: TimeInterval = 10, followUpDelay: TimeInterval = 1.5,
          openBetaFeatures: @escaping () -> Void = {}, openLedger: @escaping (String) -> Void = { _ in },
          ultra: UltraModeControlling? = nil, charge: ChargeLimiting? = nil, hardDrainPrompt: HardDrainPrompting? = nil,
-         energyApps: @escaping () -> [SignificantEnergy.Candidate] = { [] }, onOpenChanged: @escaping (Bool) -> Void = { _ in },
+         energyApps: @escaping () -> [SignificantEnergy.Candidate] = { [] }, trueCharge: @escaping () -> Double? = { nil },
+         onOpenChanged: @escaping (Bool) -> Void = { _ in },
          statsInterval: TimeInterval = 0, afterPressReadDelay: TimeInterval = BatteryMenuMotion.badgeSettleSeconds + 0.1) {
         self.settings = settings; self.driver = driver; self.accessibility = accessibility; self.presenter = presenter
         self.native = native; self.pollInterval = pollInterval; self.followUpDelay = followUpDelay
@@ -139,6 +142,7 @@ final class BatteryMenuController {
         self.charge = charge
         self.hardDrainPrompt = hardDrainPrompt
         self.energyApps = energyApps
+        self.trueCharge = trueCharge
         self.onOpenChanged = onOpenChanged
         self.statsInterval = statsInterval
         self.afterPressReadDelay = afterPressReadDelay
@@ -149,6 +153,7 @@ final class BatteryMenuController {
         guard let reading else { return nil }
         var m = BatteryMenuModel(apple: reading)
         m.showsGear = true
+        m.trueCharge = trueCharge().map { Int($0.rounded()) }
         // The apps are Anode's own list, from its measurements, not what macOS's panel says (that lags by a minute or two).
         m.energyApps = SignificantEnergy.apps(from: energyApps(), alreadyListed: statsWanted ? listedApps : [])
         if let ultra, settings.ultraLowPowerEnabled {
@@ -404,7 +409,7 @@ final class BatteryMenuController {
         redraw()
     }
 
-    /// A press of Top Up: charge to 100% once, or cancel that. Without the charger there is nothing to do, so a press does nothing
+    /// A press of Top Up: charge to 100% and stay there, or stop that. Without the charger there is nothing to do, so a press does nothing
     /// (one already running can always be cancelled).
     func pressTopUp() {
         guard let charge, settings.chargeControlEnabled, charge.canTopUp || charge.topUpRunning else { return }

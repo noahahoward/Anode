@@ -29,7 +29,6 @@ final class ChargePolicyTests: XCTestCase {
         XCTAssertEqual(d.osLimit, 80)
         XCTAssertEqual(d.reason, .limit)
         XCTAssertNil(d.dischargeTo)
-        XCTAssertFalse(d.endFullCharge)
         XCTAssertFalse(d.endManualDrain)
     }
 
@@ -59,7 +58,7 @@ final class ChargePolicyTests: XCTestCase {
 
     // ── Unplug and Charge to Full ───────────────────────────────────────────────────
 
-    func testFullChargeWinsUntilUnplug() {
+    func testOnlyThePersonEndsFullCharge() {
         let (s, start) = base()
         var i = start
         var m = ChargeMemory()
@@ -67,24 +66,32 @@ final class ChargePolicyTests: XCTestCase {
         let on = ChargePolicy.decide(s, i, &m)
         XCTAssertEqual(on.osLimit, 100)
         XCTAssertEqual(on.reason, .fullCharge)
-        XCTAssertFalse(on.endFullCharge)
 
+        // The charger cuts out on the way (02:21 on 2026-12-29: 2.4 seconds, at 91%).
         i.onAC = false
-        let off = ChargePolicy.decide(s, i, &m)
-        XCTAssertTrue(off.endFullCharge)
-        XCTAssertEqual(off.osLimit, 80, "unplugged falls straight back to the user's limit")
+        i.percent = 91
+        let out = ChargePolicy.decide(s, i, &m)
+        XCTAssertEqual(out.osLimit, 100)
+        XCTAssertEqual(out.reason, .fullCharge)
+
+        // Full, unplugged and used from: still on.
+        i.percent = 60
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 100)
+        i.onAC = true
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).reason, .fullCharge)
+        // The person ends it: back to their limit.
+        i.fullCharge = false
+        XCTAssertEqual(ChargePolicy.decide(s, i, &m).osLimit, 80)
     }
 
-    func testUnplugEndsDrainAndFullCharge() {
+    func testUnplugEndsADrain() {
         var (s, i) = base()
         var m = ChargeMemory()
         i.manualDrain = true
-        i.fullCharge = true
         i.onAC = false
         i.percent = 90
         s.drainAutomatically = true
         let d = ChargePolicy.decide(s, i, &m)
-        XCTAssertTrue(d.endFullCharge)
         XCTAssertTrue(d.endManualDrain)
         XCTAssertNil(d.dischargeTo)
         XCTAssertEqual(d.reason, .limit)

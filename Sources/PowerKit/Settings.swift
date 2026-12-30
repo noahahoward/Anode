@@ -1181,6 +1181,23 @@ public final class Settings {
     }
     private static let chargeCutUnconfirmedKey = storageKey("chargeCutUnconfirmed")
 
+    /// Charge to Full (Top Up) is on, so that Anode carries it on when it is opened again: after an update, a restart of
+    /// the Mac, a quit or a crash.
+    ///
+    /// Bookkeeping, not a preference, like `chargeCutUnconfirmed`: no observation key, nothing is notified. Clearing
+    /// removes the key.
+    public var savedFullCharge: Bool {
+        get { (defaults.object(forKey: Settings.savedFullChargeKey) as? Bool) ?? false }
+        set {
+            if newValue {
+                defaults.set(true, forKey: Settings.savedFullChargeKey)
+            } else {
+                defaults.removeObject(forKey: Settings.savedFullChargeKey)
+            }
+        }
+    }
+    private static let savedFullChargeKey = storageKey("savedFullCharge")
+
     /// True from the moment Charge Control starts waiting out the delay after an unclean exit until the ordinary
     /// switch-on that follows has run. While it is true a start is pending: Anode has not yet stayed up for the whole
     /// delay, so it has not earned holding a limit again.

@@ -615,8 +615,21 @@ final class ChargeController {
     /// and this is the one place it stops by itself, with enough left for the Mac to be plugged in before it shuts down.
     static let hardDrainLevelOnBattery = 5
 
-    /// The person pressed Charge to Full and has not unplugged or cancelled it.
+    /// The person pressed Charge to Full and has not ended it. Nothing else ends it: not reaching 100%, not an unplug, not
+    /// Anode closing (`resumeFullCharge`).
     private(set) var isFullChargeRequested = false
+
+    /// Write down whether Charge to Full is on, for the next launch. Called for what the person did, and never for Anode
+    /// going away (`stop`): a quit, an update or a crash leaves it to be carried on.
+    private func saveFullCharge() { settings.savedFullCharge = isFullChargeRequested }
+
+    /// Carry on the Charge to Full that was on when Anode last went away, before the first decision, so the limit goes
+    /// straight to 100.
+    private func resumeFullCharge() {
+        guard settings.savedFullCharge else { return }
+        isFullChargeRequested = true
+        log("Charge to Full goes on: it was on when Anode was last closed")
+    }
     /// The charge the last tick saw; nil while off.
     private(set) var batteryPercent: Int?
     /// Whether the cable was in at the last tick: on the adapter, or cut off from it by Anode's own discharge
@@ -1166,6 +1179,7 @@ final class ChargeController {
         // holds it (`assertMacOSSettings` is what the account does once it is back).
         if sessionActive { assertMacOSSettings(c) }
         log("on")
+        resumeFullCharge()
         installTriggers()
         seenResets = helper.resets
         helper.follow { [weak self] in self?.helperChanged() }
@@ -1184,6 +1198,8 @@ final class ChargeController {
         let wasWaiting = startsAt != nil
         endStartWait()
         setStartPending(false)
+        // Switched off by the person: nothing is carried on when it is switched on again.
+        settings.savedFullCharge = false
         if wasWaiting { putBackLeftoverRecord(when: "as the delay was cancelled") }
         if running, let c = client {
             switchingOff = true
@@ -2089,6 +2105,7 @@ final class ChargeController {
         guard running else { return }
         isDrainRequested.toggle()
         if isDrainRequested { isFullChargeRequested = false }
+        saveFullCharge()
         // Pressing again is asking again, whatever the helper said last time.
         blockedDischarge = nil
         log(isDrainRequested ? "Soft Drain to Limit pressed" : "Soft Drain to Limit cancelled")
@@ -2096,11 +2113,12 @@ final class ChargeController {
         changed()
     }
 
-    /// Charge to 100% until unplugged; pressed again, cancel. Cancels a manual drain.
+    /// Charge to 100% and stay there until pressed again. Cancels a manual drain.
     func pressFullCharge() {
         guard running else { return }
         isFullChargeRequested.toggle()
         if isFullChargeRequested { isDrainRequested = false }
+        saveFullCharge()
         log(isFullChargeRequested ? "Charge to Full pressed" : "Charge to Full cancelled")
         tick()
         changed()
@@ -2637,6 +2655,10 @@ final class ChargeController {
         // A connection seen being made holds at the Hold Limit until Ready By's start; one found already made does not,
         // and neither does one made while the Mac slept (`willSleep` and `didWake` forget what was seen before).
         if wasConnected == false, onAC, !sleeping { connectedAt = now }
+        if isFullChargeRequested, let was = wasConnected, was != onAC {
+            log(onAC ? "the charger is back; Charge to Full goes on (\(b.percent)%)"
+                     : "the charger is out at \(b.percent)% during Charge to Full")
+        }
         if !onAC { connectedAt = nil }
         wasConnected = onAC
         let inForce = effectiveSettings(now: now)
@@ -2662,7 +2684,6 @@ final class ChargeController {
             measuringSince = nil
             measuredThisConnection = true
         }
-        if decision.endFullCharge && isFullChargeRequested { isFullChargeRequested = false; announce = true }
         if decision.endManualDrain && isDrainRequested {
             isDrainRequested = false
             announce = true

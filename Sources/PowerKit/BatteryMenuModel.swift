@@ -27,6 +27,10 @@ public struct BatteryMenuModel: Equatable {
 
     // ── Anode's additions: each is present only while its own Beta feature is on ──
 
+    /// The charge the battery really holds, in whole percent (`BatteryScale.chargePercent`), beside the title: macOS's own
+    /// percentage reads a few points higher, and 100 for a while after an unplug. nil when the gauge does not say.
+    public var trueCharge: Int?
+    public static func trueChargeText(_ percent: Int) -> String { "\(percent)% True Batt" }
     /// The small gear that opens Beta Features.
     public var showsGear = false
     /// The charge limit row (Charge Control).
@@ -37,7 +41,7 @@ public struct BatteryMenuModel: Equatable {
         public var range: ClosedRange<Int>
         public var softDrainRunning: Bool
         public var hardDrainRunning: Bool
-        /// Top Up (Charge to Full) was pressed and has not ended.
+        /// Top Up (Charge to Full) is on: pressed, and not pressed again since.
         public var topUpRunning: Bool
         /// Top Up has something to do: the charger is in (a running one can always be cancelled).
         public var canTopUp: Bool

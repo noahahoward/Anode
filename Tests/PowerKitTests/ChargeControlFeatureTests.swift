@@ -515,7 +515,8 @@ final class ChargeControlFeatureTests: XCTestCase {
         battery = ChargeControllerTests.state(70)
         c.tick()
         XCTAssertTrue(f.fullChargeButton.isEnabled)
-        XCTAssertEqual(f.fullChargeButton.toolTip, "Charge to 100% this once. It ends when you unplug.")
+        XCTAssertEqual(f.fullChargeButton.toolTip, "Charge to 100% and stay there, whatever the limit or "
+                       + "schedule, until you press it again.")
     }
 
     /// Soft Drain to Limit needs the charger and a battery above the limit; otherwise it would end the moment it began. A

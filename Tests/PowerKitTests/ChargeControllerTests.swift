@@ -3252,6 +3252,63 @@ final class ChargeControllerTests: XCTestCase {
         XCTAssertTrue(c.isDrainRequested)
     }
 
+    /// The charger cut out for two seconds at 91% and Charge to Full was over, with the limit back at 80. Only the person
+    /// ends it now: not an unplug, and not having been full and used from.
+    func testOnlyAPressEndsFullCharge() {
+        battery = Self.state(85)
+        let c = make()
+        c.pressFullCharge()
+        for reading in [Self.state(91, ac: false, adapter: false), Self.state(91), Self.state(100),
+                        Self.state(100, ac: false, adapter: false), Self.state(60, ac: false, adapter: false), Self.state(60)] {
+            battery = reading
+            c.tick()
+            XCTAssertTrue(c.isFullChargeRequested, "\(reading.percent)%, on the charger: \(reading.onAC)")
+            XCTAssertEqual(c.lastDecision?.reason, .fullCharge)
+            XCTAssertEqual(client.state?.mclLimit, 100)
+        }
+        c.pressFullCharge()
+        XCTAssertFalse(c.isFullChargeRequested)
+        XCTAssertEqual(c.lastDecision?.osLimit, 80)
+    }
+
+    /// Anode quit (an update, a restart) during Charge to Full: macOS has its own settings while it is closed, and the next
+    /// launch goes straight back to 100, never by way of the limit.
+    func testFullChargeIsCarriedOnAfterARelaunch() {
+        battery = Self.state(85)
+        make().pressFullCharge()
+        controller?.shutdown()
+        XCTAssertTrue(settings.savedFullCharge)
+        XCTAssertFalse(client.state?.mclEnabled ?? true, "macOS's own settings were not put back by the quit")
+        let before = client.limitCalls.count
+        let c = make()
+        XCTAssertTrue(c.isFullChargeRequested)
+        XCTAssertEqual(c.lastDecision?.reason, .fullCharge)
+        XCTAssertFalse(client.limitCalls.dropFirst(before).contains(80), "the limit went to 80 on the way")
+
+        // Closed on battery, used, and opened again: still on.
+        c.shutdown()
+        battery = Self.state(60, ac: false, adapter: false)
+        XCTAssertTrue(make().isFullChargeRequested)
+    }
+
+    /// Cancelled, replaced by a drain, or Charge Control switched off: nothing comes back.
+    func testAFullChargeThatWasEndedIsNotCarriedOn() {
+        battery = Self.state(85)
+        let c = make()
+        c.pressFullCharge()
+        c.pressFullCharge()
+        XCTAssertFalse(settings.savedFullCharge)
+        c.pressFullCharge()
+        c.pressDrain()
+        XCTAssertFalse(settings.savedFullCharge)
+        c.pressFullCharge()
+        XCTAssertTrue(settings.savedFullCharge)
+        settings.chargeControlEnabled = false
+        XCTAssertFalse(settings.savedFullCharge)
+        settings.chargeControlEnabled = true
+        XCTAssertFalse(c.isFullChargeRequested)
+    }
+
     func testFullChargeAndDrainAreExclusiveToggles() {
         battery = Self.state(90)
         let c = make()

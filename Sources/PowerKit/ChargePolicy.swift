@@ -47,7 +47,7 @@ public struct ChargeInputs: Equatable {
     public var temperatureC: Double?
     /// True between willSleep and didWake.
     public var sleeping: Bool
-    /// The person pressed Charge to Full and has not unplugged since.
+    /// The person pressed Charge to Full and has not ended it. Nothing else ends it.
     public var fullCharge: Bool
     /// The person pressed Soft Drain to Limit and it has not finished.
     public var manualDrain: Bool
@@ -173,19 +173,16 @@ public struct ChargeDecision: Equatable {
     /// Drain to this percent through the helper. nil = adapter connected, no discharge.
     public var dischargeTo: Int?
     public var reason: ChargeReason
-    /// The controller should clear its Charge to Full flag.
-    public var endFullCharge: Bool
     /// The controller should clear its manual-drain flag.
     public var endManualDrain: Bool
     /// Set exactly when `reason` is `.readyBy`.
     public var readyBy: ReadyByState?
 
     public init(osLimit: Int, dischargeTo: Int?, reason: ChargeReason,
-                endFullCharge: Bool = false, endManualDrain: Bool = false, readyBy: ReadyByState? = nil) {
+                endManualDrain: Bool = false, readyBy: ReadyByState? = nil) {
         self.osLimit = osLimit
         self.dischargeTo = dischargeTo
         self.reason = reason
-        self.endFullCharge = endFullCharge
         self.endManualDrain = endManualDrain
         self.readyBy = readyBy
     }
@@ -200,8 +197,9 @@ public struct ChargeDecision: Equatable {
 ///
 /// Rules, first match wins:
 ///
-///  1. Unplugged: Charge to Full and a manual drain both end; back to the user's limit.
-///  2. Charge to Full: charge to 100 until the adapter is unplugged.
+///  1. Unplugged: a manual drain ends; back to the user's limit, or to 100 while Charge to Full is on.
+///  2. Charge to Full: charge to 100, and hold it there, whatever the limit, the week or Ready By say. Only the person
+///     ends it: not reaching 100%, not an unplug (a charger that cut out for two seconds once did), not a relaunch.
 ///  3. Heat: while the pack is hot, and for five minutes after it cools, hold the charge where it is, or at the
 ///     limit if it is above it.
 ///  4. Ready By: from a plug-in until the start, hold at the Hold Limit (`readyByHoldLevel`); from the start (the
@@ -216,7 +214,7 @@ public struct ChargeDecision: Equatable {
 ///
 /// Heat sits above a drain on purpose: a drain runs the machine from the pack, and that
 /// current heats a pack that is already hot, so nothing that adds heat may run while it is.
-/// Charge to Full sits above Heat because it is an explicit request for this one charge; it ends on unplug.
+/// Charge to Full sits above Heat because it is an explicit request.
 ///
 /// Ready By sits below Heat (a hot pack matters more than the time). It does nothing at or above the limit, so a drain and Drift Below the Limit are
 /// reached as before.
@@ -356,13 +354,14 @@ public enum ChargePolicy {
                            endManualDrain: endManualDrain, readyBy: readyBy)
         }
 
-        // 1. Unplugged. Nothing can charge or discharge through the adapter, and both requests
-        //    were for this connection only.
+        // 1. Unplugged. Nothing can charge or discharge through the adapter, and a drain was for this connection only.
         guard i.onAC else {
             // Ready By is for this connection too: what it had started, or was holding, is over.
             m.readyBy = nil
+            // Charge to Full stays on: the limit stays at 100, so the charge goes on by itself when the charger is back.
+            if i.fullCharge { return decision(100, .fullCharge, endManualDrain: true) }
             return ChargeDecision(osLimit: clamped(s.limit), dischargeTo: nil, reason: .limit,
-                                  endFullCharge: true, endManualDrain: true)
+                                  endManualDrain: true)
         }
 
         // 2. Charge to Full.

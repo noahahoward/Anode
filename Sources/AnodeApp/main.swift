@@ -566,6 +566,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
                                               ultra: ultraLowPower.map { LiveUltraMode($0.controller) },
                                               charge: chargeControl.map { LiveChargeLimit($0) },
                                               energyApps: { [weak self] in self?.energyCandidates() ?? [] },
+                                              trueCharge: { [weak self] in
+                                                  // Only from the gauge's own mAh: without them there is nothing truer to say.
+                                                  guard let s = self?.lastSnapshot, let st = s.state,
+                                                        s.scale.fullChargeCapacity_mAh > 0, st.remainingCapacity_mAh > 0 else { return nil }
+                                                  return s.scale.chargePercent(st)
+                                              },
                                               onOpenChanged: { [weak self] open in self?.batteryMenuIsOpen = open })
         // A click on one of the two icons is taken by Anode, so the other menu never hears it: each closes the other as it opens.
         // One panel takes the other's place in a single frame, as macOS's do: the one that was open goes without a fade.

@@ -88,7 +88,7 @@ final class BatteryMenuControllerTests: XCTestCase {
                      openLedger: @escaping (String) -> Void = { _ in },
                      ultra: FakeUltra? = nil, ultraEnabled: Bool = false,
                      charge: FakeCharge? = nil, chargeEnabled: Bool = false, prompt: FakePrompt? = nil,
-                     apps: @escaping () -> [SignificantEnergy.Candidate] = { [] }, opened: @escaping (Bool) -> Void = { _ in }, afterPressRead: TimeInterval = 0) throws -> Rig {
+                     apps: @escaping () -> [SignificantEnergy.Candidate] = { [] }, trueCharge: @escaping () -> Double? = { nil }, opened: @escaping (Bool) -> Void = { _ in }, afterPressRead: TimeInterval = 0) throws -> Rig {
         let (defaults, suite) = try TestDefaults.make(owner: "BatteryMenu", test: name)
         let settings = Settings(defaults: defaults)
         settings.batteryMenuEnabled = enabled
@@ -98,7 +98,7 @@ final class BatteryMenuControllerTests: XCTestCase {
         let driver = SoundMenuControllerTests.FakeDriver(), presenter = FakePresenter(), native = SoundMenuControllerTests.FakeNative()
         let c = BatteryMenuController(settings: settings, driver: driver, accessibility: { trusted }, presenter: presenter, native: native,
                                       pollInterval: 0, followUpDelay: 0, openBetaFeatures: openBeta, openLedger: openLedger, ultra: ultra, charge: charge, hardDrainPrompt: prompt,
-                                      energyApps: apps, onOpenChanged: opened, afterPressReadDelay: afterPressRead)
+                                      energyApps: apps, trueCharge: trueCharge, onOpenChanged: opened, afterPressReadDelay: afterPressRead)
         c.start()
         return Rig(controller: c, driver: driver, presenter: presenter, native: native, settings: settings, ultra: ultra,
                    cleanup: { c.stop(); TestDefaults.destroy(defaults, suite) })
@@ -118,6 +118,20 @@ final class BatteryMenuControllerTests: XCTestCase {
         r.settings.batteryMenuEnabled = false
         XCTAssertFalse(r.native.running)
         XCTAssertGreaterThan(r.presenter.closeCount, 0)
+    }
+
+    // ── The true charge beside the title ────────────────────────────────────
+
+    func testTheMenuCarriesTheTrueChargeInWholePercent() throws {
+        var charge: Double? = 97.23
+        let r = try rig(lastReading: true, trueCharge: { charge }); defer { r.cleanup() }
+        r.native.onClick?(r.native.frame!)
+        XCTAssertEqual(try XCTUnwrap(r.presenter.shown.last).trueCharge, 97)
+        XCTAssertEqual(BatteryMenuModel.trueChargeText(97), "97% True Batt")
+        charge = nil
+        r.driver.complete(0, .tree(tree(selected: "high")))
+        XCTAssertEqual(r.presenter.shown.count, 2)
+        XCTAssertNil(try XCTUnwrap(r.presenter.shown.last).trueCharge, "a gauge that does not say must show nothing")
     }
 
     // ── Opening ─────────────────────────────────────────────────────────────
@@ -470,7 +484,7 @@ final class BatteryMenuControllerTests: XCTestCase {
         XCTAssertEqual(charge.calls, ["soft", "soft"])
     }
 
-    // Top Up is Charge to Full: to 100% this once, until unplugged. It needs the charger, and a press of it again cancels.
+    // Top Up is Charge to Full: to 100%, until pressed again. It needs the charger, and a press of it again cancels.
     func testAPressOfTopUpStartsChargeToFull_AndAnotherCancelsIt() throws {
         let charge = FakeCharge()
         let r = try rig(lastReading: true, charge: charge, chargeEnabled: true); defer { r.cleanup() }

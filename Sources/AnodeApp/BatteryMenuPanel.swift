@@ -280,6 +280,8 @@ final class BatteryMenuContentView: NSView {
     private var appRows: [String: EnergyAppRow] = [:]
     /// The "Charge Limit: 80%" heading, which follows the slider while it is dragged.
     private var chargeHeading: NSTextField?
+    /// "97% True Batt" beside the title.
+    private weak var trueChargeLabel: NSTextField?
     private var deferred: BatteryMenuModel?
     private var dragObserver: NSObjectProtocol?
 
@@ -305,14 +307,16 @@ final class BatteryMenuContentView: NSView {
            !modeRows.isEmpty {
             var same = old
             same.modes = model.modes; same.energyApps = model.energyApps
+            if old.trueCharge != nil, model.trueCharge != nil { same.trueCharge = model.trueCharge }
             if same == model {
                 self.model = model
                 for m in model.modes { modeRows[m.id]?.setSelected(m.isSelected, animated: DisplayAccessibility.current.animates) }
                 for a in model.energyApps { appRows[a.name]?.update(stats: a.stats) }
+                if let c = model.trueCharge { trueChargeLabel?.stringValue = BatteryMenuModel.trueChargeText(c) }
                 return
             }
         }
-        modeRows = [:]; appRows = [:]; chargeHeading = nil
+        modeRows = [:]; appRows = [:]; chargeHeading = nil; trueChargeLabel = nil
         self.model = model
         for v in subviews where v !== material && v !== baseLift && v !== solid { v.removeFromSuperview() }
         let layout = BatteryMenuLayout.frames(for: model)
@@ -346,7 +350,16 @@ final class BatteryMenuContentView: NSView {
         if row.kind != .divider { f = f.offsetBy(dx: 0, dy: BatteryMenuMetrics.contentDrop) }
         switch row.kind {
         case .title:
-            addSubview(label("Battery", f, size: 13, weight: .semibold, color: SoundText.primary))
+            let title = label("Battery", f, size: 13, weight: .semibold, color: SoundText.primary)
+            addSubview(title)
+            guard let charge = model.trueCharge else { break }
+            var beside = f
+            beside.origin.x += ceil(title.intrinsicContentSize.width) + 2
+            beside.size.width = f.maxX - beside.minX
+            let l = label(BatteryMenuModel.trueChargeText(charge), beside, size: 13, weight: .regular, color: Self.secondary)
+            l.toolTip = "What the battery really holds. macOS's own percentage is rounded, and reads 100% for a while after it is lower."
+            trueChargeLabel = l
+            addSubview(l)
         case .powerSource:
             addSubview(label(AppleBatteryPanel.powerSourcePrefix + model.powerSource, f, size: 12, weight: .regular, color: Self.secondary))
         case .statusLine:
@@ -424,7 +437,7 @@ enum BatteryRow {
 }
 
 /// The charge limit: a slider for the limit (its percentage is in the heading above, which follows the drag) and, to the right of it,
-/// the two buttons: Top Up (charge to 100% this once) and Drain (a press is Soft Drain to Limit, a hold of three seconds asks about
+/// the two buttons: Top Up (charge to 100% and stay there) and Drain (a press is Soft Drain to Limit, a hold of three seconds asks about
 /// Hard Drain). The limit is written when the slider is let go.
 final class ChargeLimitRowView: NSView {
 
@@ -456,7 +469,7 @@ final class ChargeLimitRowView: NSView {
         drain.onHold = { [weak self] in self?.onHoldDrain?() }
         let topUp = PillButton(title: "Top Up", running: charge.topUpRunning, holdable: false)
         topUp.isEnabled = charge.canTopUp
-        topUp.toolTip = charge.topUpRunning ? "Charging to 100% this once. Press to cancel."
+        topUp.toolTip = charge.topUpRunning ? "Charging to 100% and staying there. Press to stop."
             : charge.canTopUp ? ChargeControlFeature.fullChargeTip : ChargeControlFeature.fullChargeBlockedTip
         topUp.onPress = { [weak self] in self?.onPressTopUp?() }
         // From the right: Drain, Top Up, then the slider takes the rest.
@@ -747,12 +760,13 @@ enum BatteryMenuRuntime {
     static func live(settings: Settings = .shared, driver: SystemPanelDriving = SystemPanelDriver(),
                      openBetaFeatures: @escaping () -> Void = {}, openLedger: @escaping (String) -> Void = { _ in },
                      ultra: UltraModeControlling? = nil, charge: ChargeLimiting? = nil,
-                     energyApps: @escaping () -> [SignificantEnergy.Candidate] = { [] }, onOpenChanged: @escaping (Bool) -> Void = { _ in }) -> BatteryMenuController {
+                     energyApps: @escaping () -> [SignificantEnergy.Candidate] = { [] }, trueCharge: @escaping () -> Double? = { nil },
+                     onOpenChanged: @escaping (Bool) -> Void = { _ in }) -> BatteryMenuController {
         let panel = BatteryMenuPanel()
         let controller = BatteryMenuController(settings: settings, driver: driver, accessibility: { AXIsProcessTrusted() },
                                                presenter: panel, native: NativeMenuExtraIcon.battery(),
                                                openBetaFeatures: openBetaFeatures, openLedger: openLedger, ultra: ultra, charge: charge,
-                                               hardDrainPrompt: HardDrainAlert(), energyApps: energyApps,
+                                               hardDrainPrompt: HardDrainAlert(), energyApps: energyApps, trueCharge: trueCharge,
                                                onOpenChanged: onOpenChanged, statsInterval: 2)
         panel.controller = controller
         controller.start()
